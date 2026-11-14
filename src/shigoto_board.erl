@@ -103,7 +103,7 @@ How job `args`, `meta` and error text are masked before they are shown; see
 redact() ->
     case application:get_env(shigoto_board, redact, ?REDACT_KEYS) of
         Keys when is_list(Keys) ->
-            {keys, [Key || Key <- [key_name(Key) || Key <- Keys], Key =/= <<>>]};
+            {keys, [Key || Key <- [key_name(Key) || Key <- Keys], Key =/= ~""]};
         {Module, Function} when is_atom(Module), is_atom(Function) ->
             {callback, {Module, Function}};
         _ ->
@@ -113,7 +113,7 @@ redact() ->
 -spec key_name(term()) -> binary().
 key_name(Key) when is_atom(Key) -> key_name(atom_to_binary(Key));
 key_name(Key) when is_binary(Key) -> <<<<(ascii_lowercase(Byte))>> || <<Byte>> <= Key>>;
-key_name(_) -> <<>>.
+key_name(_) -> ~"".
 
 -spec ascii_lowercase(byte()) -> byte().
 ascii_lowercase(Byte) when Byte >= $A, Byte =< $Z -> Byte + 32;

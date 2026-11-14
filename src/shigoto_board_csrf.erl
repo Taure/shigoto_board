@@ -88,8 +88,8 @@ targets_this_host(error, _Req) ->
     false.
 
 -spec authority(binary()) -> {ok, binary()} | error.
-authority(<<"http://", Authority/binary>>) when Authority =/= <<>> -> {ok, Authority};
-authority(<<"https://", Authority/binary>>) when Authority =/= <<>> -> {ok, Authority};
+authority(<<"http://", Authority/binary>>) when Authority =/= ~"" -> {ok, Authority};
+authority(<<"https://", Authority/binary>>) when Authority =/= ~"" -> {ok, Authority};
 authority(_) -> error.
 
 %% HTTP/2 requests carry no Host header, only the parsed host and port.
@@ -152,7 +152,7 @@ cookie(Req) ->
 
 cookie_path() ->
     case shigoto_board:prefix() of
-        <<>> -> ~"/";
+        ~"" -> ~"/";
         Prefix -> Prefix
     end.
 

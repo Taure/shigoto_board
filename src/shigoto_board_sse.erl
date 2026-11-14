@@ -91,7 +91,7 @@ latest(Frame) ->
 %% make it reply a second time.
 -spec finish(cowboy_req:req()) -> no_return().
 finish(Req) ->
-    ok = cowboy_req:stream_body(<<>>, fin, Req),
+    ok = cowboy_req:stream_body(~"", fin, Req),
     exit(normal).
 
 filters(jobs, Req) ->
