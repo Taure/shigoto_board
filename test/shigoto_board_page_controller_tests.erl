@@ -24,6 +24,24 @@ filters_from_qs_bad_page_defaults_to_one_test() ->
     ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"nope"}]))),
     ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"0"}]))).
 
+filters_from_qs_drops_unusable_values_test() ->
+    Long = binary:copy(~"q", 256),
+    F = ?M:filters_from_qs([
+        {~"state", ~"available' OR 1=1"}, {~"queue", Long}, {~"worker", <<255, 254>>}
+    ]),
+    ?assertEqual(~"", maps:get(filter_state, F)),
+    ?assertEqual(~"", maps:get(filter_queue, F)),
+    ?assertEqual(~"", maps:get(filter_worker, F)),
+    ?assertEqual(
+        binary:copy(~"q", 255),
+        maps:get(filter_queue, ?M:filters_from_qs([{~"queue", binary:copy(~"q", 255)}]))
+    ).
+
+filters_from_qs_caps_the_page_test() ->
+    ?assertEqual(100000, maps:get(page, ?M:filters_from_qs([{~"page", ~"999999"}]))),
+    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"99999999999999999999"}]))),
+    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"-3"}]))).
+
 page_atom_maps_known_pages_test() ->
     ?assertEqual(overview, ?M:page_atom(~"overview")),
     ?assertEqual(queues, ?M:page_atom(~"queues")),
@@ -84,7 +102,7 @@ index_returns_full_page() ->
 jobs_uses_qs_filters() ->
     {status, 200, _H, Body} = ?M:jobs(#{qs => ~"state=available&page=2"}),
     %% stream path carries the filters + page
-    ?assert(binary:match(Body, ~"/sse/jobs?state=available&page=2") =/= nomatch),
+    ?assert(binary:match(Body, ~"/sse/jobs?state=available&amp;page=2") =/= nomatch),
     %% search was called with the parsed filter + correct offset
     History = meck:history(shigoto_dashboard),
     ?assert(

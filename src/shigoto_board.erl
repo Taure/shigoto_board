@@ -4,7 +4,7 @@
 Configuration of the board, read from the `shigoto_board` application env.
 """.
 
--export([prefix/0, refresh_ms/0, auth/0]).
+-export([prefix/0, refresh_ms/0, auth/0, queue_names/0]).
 
 -type auth() :: none | {module(), atom()}.
 -type auth_error() ::
@@ -52,6 +52,16 @@ auth() ->
         undefined ->
             {error, auth_not_configured}
     end.
+
+-doc "Names of the queues Shigoto is configured to run, regular and fanout.".
+-spec queue_names() -> [binary()].
+queue_names() ->
+    Regular = [Name || {Name, _Concurrency} <- shigoto_config:queues(), is_binary(Name)],
+    Fanout = [
+        Name
+     || {Name, _Concurrency, _Opts} <- shigoto_config:fanout_queues(), is_binary(Name)
+    ],
+    Regular ++ Fanout.
 
 -spec to_bin(term()) -> binary().
 to_bin(V) when is_binary(V) ->

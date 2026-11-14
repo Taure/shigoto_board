@@ -139,6 +139,7 @@ mock_shigoto() ->
     meck:expect(shigoto_config, pool, 0, test_pool),
     meck:expect(shigoto_config, cron_entries, 0, []),
     meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
+    meck:expect(shigoto_config, fanout_queues, 0, []),
     meck:expect(shigoto_dashboard, job_counts, 0, {ok, #{available => 1}}),
     meck:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default", available => 1}]}),
     meck:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),

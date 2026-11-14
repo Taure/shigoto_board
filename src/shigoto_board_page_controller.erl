@@ -24,6 +24,11 @@ live patches always agree. Cron is a static page (no stream).
 ]).
 
 -define(PAGE_SIZE, 25).
+-define(MAX_PAGE, 100000).
+-define(MAX_FILTER_BYTES, 255).
+-define(STATES, [
+    ~"available", ~"executing", ~"retryable", ~"completed", ~"discarded", ~"cancelled"
+]).
 
 %% ---------------------------------------------------------------------------
 %% controllers
@@ -106,11 +111,27 @@ page_atom(_) -> overview.
 -spec filters_from_qs([{binary(), binary() | true}]) -> map().
 filters_from_qs(Qs) ->
     #{
-        filter_state => qs_val(~"state", Qs),
-        filter_queue => qs_val(~"queue", Qs),
-        filter_worker => qs_val(~"worker", Qs),
+        filter_state => state_filter(qs_val(~"state", Qs)),
+        filter_queue => text_filter(qs_val(~"queue", Qs)),
+        filter_worker => text_filter(qs_val(~"worker", Qs)),
         page => qs_page(Qs)
     }.
+
+state_filter(State) ->
+    case lists:member(State, ?STATES) of
+        true -> State;
+        false -> ~""
+    end.
+
+%% Free-text filters only ever reach a bound SQL parameter, but they are echoed
+%% into the page and the stream URL, so oversized or non-UTF-8 input is dropped.
+text_filter(Value) when is_binary(Value), byte_size(Value) =< ?MAX_FILTER_BYTES ->
+    case unicode:characters_to_binary(Value) of
+        Value -> Value;
+        _ -> ~""
+    end;
+text_filter(_) ->
+    ~"".
 
 search_map(Filters) ->
     Page = page_of(Filters),
@@ -137,9 +158,9 @@ qs_val(Key, Qs) ->
 
 qs_page(Qs) ->
     case proplists:get_value(~"page", Qs) of
-        V when is_binary(V) ->
+        V when is_binary(V), byte_size(V) =< 6 ->
             try
-                max(1, binary_to_integer(V))
+                min(?MAX_PAGE, max(1, binary_to_integer(V)))
             catch
                 _:_ -> 1
             end;
@@ -184,14 +205,7 @@ join_bin(Sep, [H | T]) -> <<H/binary, Sep/binary, (join_bin(Sep, T))/binary>>.
 qs_pair(_Key, ~"") ->
     [];
 qs_pair(Key, Value) ->
-    [<<Key/binary, "=", (uri_encode(Value))/binary>>].
-
--spec uri_encode(binary()) -> binary().
-uri_encode(Bin) ->
-    case unicode:characters_to_binary(uri_string:quote(Bin)) of
-        B when is_binary(B) -> B;
-        _ -> Bin
-    end.
+    [<<Key/binary, "=", (shigoto_board_html:uri_encode(Value))/binary>>].
 
 -spec bin_field(atom(), map()) -> binary().
 bin_field(Key, Filters) ->

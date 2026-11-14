@@ -9,19 +9,19 @@ region. Nova's built-in `handle_status` sends it, so the clicking client sees
 the change immediately; other open clients converge on the next SSE poll. The
 job actions carry the current filter/page as query params so the repaint shows
 the same slice the user was looking at.
+
+Nothing from the request is trusted: a queue name must be one of the queues
+Shigoto is configured to run and a job id must be a positive integer, or the
+request is answered without touching Shigoto.
 """.
 
 -export([pause_queue/1, resume_queue/1, retry/1, cancel/1, redrive/1, redrive_all/1]).
 
 pause_queue(Req) ->
-    Queue = binding(~"queue", Req),
-    _ = shigoto:pause_queue(Queue),
-    oneshot(shigoto_board_page_controller:page_inner(queues, undefined)).
+    queue_action(Req, fun shigoto:pause_queue/1).
 
 resume_queue(Req) ->
-    Queue = binding(~"queue", Req),
-    _ = shigoto:resume_queue(Queue),
-    oneshot(shigoto_board_page_controller:page_inner(queues, undefined)).
+    queue_action(Req, fun shigoto:resume_queue/1).
 
 retry(Req) ->
     job_action(Req, fun shigoto:retry/2).
@@ -46,6 +46,15 @@ redrive_all(_Req) ->
 %% internal
 %% ---------------------------------------------------------------------------
 
+queue_action(Req, Fun) ->
+    case queue(Req) of
+        {ok, Queue} ->
+            _ = Fun(Queue),
+            oneshot(shigoto_board_page_controller:page_inner(queues, undefined));
+        error ->
+            {status, 404}
+    end.
+
 job_action(Req, Fun) ->
     case job_id(Req) of
         {ok, Id} ->
@@ -56,15 +65,42 @@ job_action(Req, Fun) ->
             {status, 400}
     end.
 
-job_id(Req) ->
-    try
-        {ok, binary_to_integer(binding(~"id", Req))}
+%% The name arrives percent-encoded in a path segment and is only acted on
+%% when it is one of the queues Shigoto is configured to run.
+-spec queue(map()) -> {ok, binary()} | error.
+queue(Req) ->
+    try uri_string:percent_decode(binding(~"queue", Req)) of
+        Name when is_binary(Name) ->
+            case lists:member(Name, shigoto_board:queue_names()) of
+                true -> {ok, Name};
+                false -> error
+            end;
+        _ ->
+            error
     catch
         _:_ -> error
     end.
 
+-spec job_id(map()) -> {ok, pos_integer()} | error.
+job_id(Req) ->
+    Id = binding(~"id", Req),
+    Digits = <<<<C>> || <<C>> <= Id, C >= $0, C =< $9>>,
+    case Digits =:= Id andalso byte_size(Id) >= 1 andalso byte_size(Id) =< 18 of
+        true ->
+            case binary_to_integer(Id) of
+                0 -> error;
+                N -> {ok, N}
+            end;
+        false ->
+            error
+    end.
+
+-spec binding(binary(), map()) -> binary().
 binding(Key, Req) ->
-    maps:get(Key, maps:get(bindings, Req, #{}), ~"").
+    case maps:get(Key, maps:get(bindings, Req, #{}), ~"") of
+        Value when is_binary(Value) -> Value;
+        _ -> ~""
+    end.
 
 oneshot(Inner) ->
     Frame = datastar:patch_elements(Inner, #{selector => ~"#page", mode => inner}),

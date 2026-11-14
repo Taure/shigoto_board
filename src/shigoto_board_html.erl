@@ -7,10 +7,27 @@ The `*_html/N` functions each render the *inner* of the `#page` live region;
 `shigoto_board_sse` re-emits the same inner every refresh tick, so first paint
 and live patches always agree. `page/3` wraps a region in the full shell.
 
-Interactivity is CSP-clean: filters are a plain GET form, pagination is plain
-links, and only mutations (pause/resume/retry/cancel/redrive) and row-expand use
-Datastar `data-on-click` (the CSP allows `script-src 'self' 'unsafe-eval'` for
-Datastar's expression evaluation, but no inline `on*=` handlers).
+Filters are a plain GET form and pagination is plain links. Only mutations
+(pause/resume/retry/cancel/redrive), row-expand and the stream use Datastar
+attributes.
+
+## Output safety
+
+Job rows are data an attacker may control (worker and queue names, args, tags,
+errors, meta), so two rules hold for everything rendered here:
+
+- Every dynamic value is HTML-escaped where it is written out (`text/1`,
+  `esc/1`), whatever its type.
+- No dynamic value is ever part of a Datastar expression. Datastar evaluates
+  `data-on:*`, `data-init` and `data-show` values as JavaScript after the HTML
+  parser has undone the escaping, so escaping cannot protect them. Expressions
+  are constants that read what they need from plain `data-board-*` attributes
+  (`el.dataset`), and URLs placed there have their dynamic segments
+  percent-encoded. The one generated expression is the row-expand signal name,
+  built from an integer id.
+
+See `csp_headers/0` for the Content-Security-Policy and why it has to keep
+`'unsafe-eval'`.
 """.
 
 -export([
@@ -23,10 +40,14 @@ Datastar's expression evaluation, but no inline `on*=` handlers).
     batches_html/1,
     cron_html/1,
     failures_html/1,
-    dlq_html/1
+    dlq_html/1,
+    uri_encode/1
 ]).
 
 -define(PAGE_SIZE, 25).
+
+-define(OPEN_STREAM, ~"@get(el.dataset.boardStream)").
+-define(POST_ACTION, ~"@post(el.dataset.boardAction)").
 
 -define(NAV, [
     {~"", ~"Overview"},
@@ -53,10 +74,10 @@ page(Active, StreamPath, Inner) ->
         ~"<title>Shigoto Board \x{00B7} ",
         page_title(Active),
         ~"</title><link rel=\"stylesheet\" href=\"",
-        P,
+        esc(P),
         ~"/assets/css/shigoto_board.css\">",
         ~"<script type=\"module\" src=\"",
-        P,
+        esc(P),
         ~"/assets/js/datastar.js\"></script></head><body>",
         nav(P, Active),
         ~"<main class=\"main\">",
@@ -68,9 +89,11 @@ stage(none, Inner) ->
     [~"<div id=\"page\">", Inner, ~"</div>"];
 stage(StreamPath, Inner) ->
     [
-        ~"<div data-init=\"@get('",
-        StreamPath,
-        ~"')\"><div id=\"page\">",
+        ~"<div data-board-stream=\"",
+        esc(StreamPath),
+        ~"\" data-init=\"",
+        ?OPEN_STREAM,
+        ~"\"><div id=\"page\">",
         Inner,
         ~"</div></div>"
     ].
@@ -92,7 +115,7 @@ nav_item(P, Active, Page, Label) ->
         end,
     [
         ~"<a href=\"",
-        P,
+        esc(P),
         ~"/",
         Page,
         ~"\" class=\"",
@@ -104,15 +127,33 @@ nav_item(P, Active, Page, Label) ->
 
 page_title(~"") -> ~"Overview";
 page_title(~"dlq") -> ~"Dead-Letter";
-page_title(Page) -> capitalise(Page).
+page_title(Page) -> esc(capitalise(Page)).
 
+-doc """
+Response headers for a full page.
+
+The policy starts from `default-src 'none'` and allows only what the board
+uses, all same-origin: its stylesheet, the self-hosted Datastar bundle, the
+stream and action requests, and the filter form.
+
+`script-src` has to keep `'unsafe-eval'`: Datastar compiles every `data-*`
+expression with `new Function(...)` and ships no build that avoids it. There is
+no `'unsafe-inline'`, so inline `<script>` elements and `on*=` handlers stay
+blocked, as are scripts Datastar is told to execute by a response. Because of
+`'unsafe-eval'`, markup injection would still be script execution through a
+`data-*` attribute, which is why the escaping rules in the moduledoc are the
+real defence and the policy only the backstop.
+""".
 -spec csp_headers() -> map().
 csp_headers() ->
     #{
         ~"content-type" => ~"text/html; charset=utf-8",
         ~"cache-control" => ~"no-store",
+        ~"x-content-type-options" => ~"nosniff",
+        ~"x-frame-options" => ~"DENY",
+        ~"referrer-policy" => ~"same-origin",
         ~"content-security-policy" =>
-            ~"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
+            ~"default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     }.
 
 %% ---------------------------------------------------------------------------
@@ -151,19 +192,19 @@ overview_html(Counts, Queues, Workers, StaleCount) ->
 
 overview_queue_row(Q) ->
     row([
-        {~"", esc(fmt(maps:get(queue, Q, ~"")))},
-        {~"text-right", fmt(maps:get(available, Q, 0))},
-        {~"text-right", fmt(maps:get(executing, Q, 0))},
-        {~"text-right", fmt(maps:get(retryable, Q, 0))}
+        {~"", text(maps:get(queue, Q, ~""))},
+        {~"text-right", text(maps:get(available, Q, 0))},
+        {~"text-right", text(maps:get(executing, Q, 0))},
+        {~"text-right", text(maps:get(retryable, Q, 0))}
     ]).
 
 overview_worker_row(W) ->
     row([
-        {~"mono", esc(fmt(maps:get(worker, W, ~"unknown")))},
-        {~"text-right", fmt(maps:get(total, W, 0))},
-        {~"text-right", fmt(maps:get(executing, W, 0))},
-        {~"text-right", fmt(maps:get(completed, W, 0))},
-        {~"text-right", fmt(maps:get(discarded, W, 0))}
+        {~"mono", text(maps:get(worker, W, ~"unknown"))},
+        {~"text-right", text(maps:get(total, W, 0))},
+        {~"text-right", text(maps:get(executing, W, 0))},
+        {~"text-right", text(maps:get(completed, W, 0))},
+        {~"text-right", text(maps:get(discarded, W, 0))}
     ]).
 
 %% ---------------------------------------------------------------------------
@@ -190,9 +231,9 @@ queue_row(P, Q) ->
     row([
         {~"", esc(QName)},
         {~"", status_badge(IsPaused)},
-        {~"text-right", fmt(maps:get(available, Q, 0))},
-        {~"text-right", fmt(maps:get(executing, Q, 0))},
-        {~"text-right", fmt(maps:get(retryable, Q, 0))},
+        {~"text-right", text(maps:get(available, Q, 0))},
+        {~"text-right", text(maps:get(executing, Q, 0))},
+        {~"text-right", text(maps:get(retryable, Q, 0))},
         {~"", queue_actions(P, QName)}
     ]).
 
@@ -200,18 +241,11 @@ status_badge(true) -> ~"<span class=\"badge badge-yellow\">paused</span>";
 status_badge(_) -> ~"<span class=\"badge badge-green\">active</span>".
 
 queue_actions(P, QName) ->
-    Q = esc(QName),
+    Queue = [P, ~"/queues/", uri_encode(QName)],
     [
-        ~"<button class=\"btn btn-sm btn-red\" data-on-click=\"@post('",
-        P,
-        ~"/queues/",
-        Q,
-        ~"/pause')\">Pause</button> ",
-        ~"<button class=\"btn btn-sm btn-green\" data-on-click=\"@post('",
-        P,
-        ~"/queues/",
-        Q,
-        ~"/resume')\">Resume</button>"
+        post_button(~"btn-red", ~"Pause", [Queue, ~"/pause"]),
+        ~" ",
+        post_button(~"btn-green", ~"Resume", [Queue, ~"/resume"])
     ].
 
 %% ---------------------------------------------------------------------------
@@ -252,13 +286,13 @@ workers_html(Workers) ->
 
 worker_row(W) ->
     row([
-        {~"mono", esc(fmt(maps:get(worker, W, ~"unknown")))},
-        {~"text-right", fmt(maps:get(total, W, 0))},
-        {~"text-right", fmt(maps:get(available, W, 0))},
-        {~"text-right", fmt(maps:get(executing, W, 0))},
-        {~"text-right", fmt(maps:get(completed, W, 0))},
-        {~"text-right", fmt(maps:get(retryable, W, 0))},
-        {~"text-right", fmt(maps:get(discarded, W, 0))}
+        {~"mono", text(maps:get(worker, W, ~"unknown"))},
+        {~"text-right", text(maps:get(total, W, 0))},
+        {~"text-right", text(maps:get(available, W, 0))},
+        {~"text-right", text(maps:get(executing, W, 0))},
+        {~"text-right", text(maps:get(completed, W, 0))},
+        {~"text-right", text(maps:get(retryable, W, 0))},
+        {~"text-right", text(maps:get(discarded, W, 0))}
     ]).
 
 %% ---------------------------------------------------------------------------
@@ -289,27 +323,29 @@ batches_html(Batches) ->
     ].
 
 batch_row(B) ->
-    Total = maps:get(total_jobs, B, 0),
-    Done = maps:get(completed_jobs, B, 0) + maps:get(discarded_jobs, B, 0),
+    Total = count(maps:get(total_jobs, B, 0)),
+    Completed = count(maps:get(completed_jobs, B, 0)),
+    Discarded = count(maps:get(discarded_jobs, B, 0)),
+    Done = Completed + Discarded,
     Pct =
         case Total of
             0 -> 0;
             _ -> (Done * 100) div Total
         end,
     row([
-        {~"mono", fmt(maps:get(id, B, 0))},
+        {~"mono", text(maps:get(id, B, 0))},
         {~"mono", esc(fmt_callback(maps:get(callback_worker, B, null)))},
-        {~"", [~"<span class=\"badge\">", esc(fmt(maps:get(state, B, ~"active"))), ~"</span>"]},
+        {~"", [~"<span class=\"badge\">", text(maps:get(state, B, ~"active")), ~"</span>"]},
         {~"", progress_bar(Pct)},
-        {~"text-right", fmt(maps:get(completed_jobs, B, 0))},
-        {~"text-right", fmt(maps:get(discarded_jobs, B, 0))},
-        {~"text-right", fmt(Total)}
+        {~"text-right", text(Completed)},
+        {~"text-right", text(Discarded)},
+        {~"text-right", text(Total)}
     ]).
 
 progress_bar(Pct) ->
     [
         ~"<div class=\"bar\"><div class=\"bar-fill bar-fill-green\" style=\"width:",
-        integer_to_binary(Pct),
+        integer_to_binary(max(0, min(100, Pct))),
         ~"%\"></div></div>"
     ].
 
@@ -332,11 +368,13 @@ cron_html(Entries) ->
 
 cron_row({Name, Schedule, Worker, _Args}) ->
     row([
-        {~"", esc(fmt(Name))},
-        {~"mono", esc(fmt(Schedule))},
-        {~"mono", esc(fmt(Worker))},
-        {~"", esc(worker_queue(Worker))}
-    ]).
+        {~"", text(Name)},
+        {~"mono", text(Schedule)},
+        {~"mono", text(Worker)},
+        {~"", text(worker_queue(Worker))}
+    ]);
+cron_row(Entry) ->
+    row([{~"", text(Entry)}, {~"mono", ~"-"}, {~"mono", ~"-"}, {~"", ~"-"}]).
 
 worker_queue(Worker) when is_atom(Worker) ->
     try Worker:queue() of
@@ -374,11 +412,11 @@ failures_html(Stale) ->
 
 stale_row(J) ->
     row([
-        {~"mono", fmt(maps:get(id, J, 0))},
-        {~"mono", esc(fmt(maps:get(worker, J, ~"unknown")))},
-        {~"", esc(fmt(maps:get(queue, J, ~"default")))},
-        {~"text-right", fmt(maps:get(attempt, J, 0))},
-        {~"text-red", fmt_timestamp(maps:get(heartbeat_at, J, null))}
+        {~"mono", text(maps:get(id, J, 0))},
+        {~"mono", text(maps:get(worker, J, ~"unknown"))},
+        {~"", text(maps:get(queue, J, ~"default"))},
+        {~"text-right", text(maps:get(attempt, J, 0))},
+        {~"text-red", timestamp(maps:get(heartbeat_at, J, null))}
     ]).
 
 %% ---------------------------------------------------------------------------
@@ -404,36 +442,26 @@ dlq_html(Jobs) ->
     ].
 
 dlq_row(P, J) ->
-    IdBin = integer_to_binary(maps:get(id, J, 0)),
+    IdBin = integer_to_binary(count(maps:get(id, J, 0))),
     row([
         {~"mono", IdBin},
-        {~"mono", esc(fmt(maps:get(worker, J, ~"unknown")))},
-        {~"", esc(fmt(maps:get(queue, J, ~"default")))},
+        {~"mono", text(maps:get(worker, J, ~"unknown"))},
+        {~"", text(maps:get(queue, J, ~"default"))},
         {~"text-right", [
-            integer_to_binary(maps:get(attempt, J, 0)),
+            text(maps:get(attempt, J, 0)),
             ~"/",
-            integer_to_binary(maps:get(max_attempts, J, 3))
+            text(maps:get(max_attempts, J, 3))
         ]},
         {~"", last_error(maps:get(errors, J, []))},
-        {~"text-dim", fmt_timestamp(maps:get(discarded_at, J, undefined))},
+        {~"text-dim", timestamp(maps:get(discarded_at, J, undefined))},
         {~"", redrive_button(P, IdBin)}
     ]).
 
 redrive_button(P, IdBin) ->
-    [
-        ~"<button class=\"btn btn-sm btn-green\" data-on-click=\"@post('",
-        P,
-        ~"/dlq/",
-        IdBin,
-        ~"/redrive')\">Redrive</button>"
-    ].
+    post_button(~"btn-green", ~"Redrive", [P, ~"/dlq/", IdBin, ~"/redrive"]).
 
 redrive_all_button(P) ->
-    [
-        ~"<button class=\"btn btn-sm btn-green\" data-on-click=\"@post('",
-        P,
-        ~"/dlq/redrive-all')\">Redrive all</button>"
-    ].
+    post_button(~"btn-green", ~"Redrive all", [P, ~"/dlq/redrive-all"]).
 
 last_error(Errors) ->
     case format_errors(Errors) of
@@ -484,7 +512,7 @@ filter_bar(P, Filters) ->
     FW = maps:get(filter_worker, Filters, ~""),
     [
         ~"<div class=\"card filter-bar\"><form class=\"filter-row\" method=\"get\" action=\"",
-        P,
+        esc(P),
         ~"/jobs\">",
         filter_group(
             ~"State",
@@ -550,25 +578,24 @@ jobs_table(P, Jobs, FilterQs) ->
     ].
 
 job_rows(P, Job, Now, FilterQs) ->
-    JobId = maps:get(id, Job, 0),
-    IdBin = integer_to_binary(JobId),
+    IdBin = integer_to_binary(count(maps:get(id, Job, 0))),
     Sig = [~"$_open_", IdBin],
     JobState = fmt(maps:get(state, Job, ~"unknown")),
     [
-        ~"<tr class=\"job-row\" data-on-click=\"",
+        ~"<tr class=\"job-row\" data-on:click=\"",
         Sig,
         ~" = !",
         Sig,
         ~"\">",
         ~"<td class=\"expand-col\">\x{25B6}</td>",
         td(~"mono", IdBin),
-        td(~"mono", esc(fmt(maps:get(worker, Job, ~"unknown")))),
-        td(~"", esc(fmt(maps:get(queue, Job, ~"default")))),
+        td(~"mono", text(maps:get(worker, Job, ~"unknown"))),
+        td(~"", text(maps:get(queue, Job, ~"default"))),
         td(~"", [~"<span class=\"badge ", state_badge(JobState), ~"\">", esc(JobState), ~"</span>"]),
         td(~"text-right", [
-            integer_to_binary(maps:get(attempt, Job, 0)),
+            text(maps:get(attempt, Job, 0)),
             ~"/",
-            integer_to_binary(maps:get(max_attempts, Job, 3))
+            text(maps:get(max_attempts, Job, 3))
         ]),
         td(~"text-dim", time_ago(maps:get(inserted_at, Job, undefined), Now)),
         ~"<td class=\"actions-cell\">",
@@ -591,20 +618,7 @@ job_actions(_P, _State, _IdBin, _FilterQs) ->
     ~"".
 
 action_button(Cls, Label, P, IdBin, Action, FilterQs) ->
-    [
-        ~"<button class=\"btn btn-sm ",
-        Cls,
-        ~"\" data-on-click=\"@post('",
-        P,
-        ~"/jobs/",
-        IdBin,
-        ~"/",
-        Action,
-        FilterQs,
-        ~"')\">",
-        Label,
-        ~"</button>"
-    ].
+    post_button(Cls, Label, [P, ~"/jobs/", IdBin, ~"/", Action, FilterQs]).
 
 detail_row(Sig, Job) ->
     Args = fmt_json(maps:get(args, Job, ~"{}")),
@@ -616,14 +630,14 @@ detail_row(Sig, Job) ->
         ~"\"><td colspan=\"8\"><div class=\"detail-grid\">",
         detail_section(~"Args", [~"<pre class=\"detail-pre\">", esc(Args), ~"</pre>"]),
         detail_section(~"Timestamps", [
-            detail_kv(~"Inserted", fmt_timestamp(maps:get(inserted_at, Job, undefined))),
-            detail_kv(~"Scheduled", fmt_timestamp(maps:get(scheduled_at, Job, undefined))),
-            detail_kv(~"Attempted", fmt_timestamp(maps:get(attempted_at, Job, undefined))),
-            detail_kv(~"Completed", fmt_timestamp(maps:get(completed_at, Job, undefined)))
+            detail_kv(~"Inserted", timestamp(maps:get(inserted_at, Job, undefined))),
+            detail_kv(~"Scheduled", timestamp(maps:get(scheduled_at, Job, undefined))),
+            detail_kv(~"Attempted", timestamp(maps:get(attempted_at, Job, undefined))),
+            detail_kv(~"Completed", timestamp(maps:get(completed_at, Job, undefined)))
         ]),
         detail_section(~"Meta", [
-            detail_kv(~"Progress", [integer_to_binary(maps:get(progress, Job, 0)), ~"%"]),
-            detail_kv(~"Tags", fmt_tags(maps:get(tags, Job, []))),
+            detail_kv(~"Progress", [text(maps:get(progress, Job, 0)), ~"%"]),
+            detail_kv(~"Tags", esc(fmt_tags(maps:get(tags, Job, [])))),
             ~"<pre class=\"detail-pre\">",
             esc(Meta),
             ~"</pre>"
@@ -661,7 +675,7 @@ errors_section(Errors) ->
         ~"</div>"
     ].
 
-error_entry(ErrMap) ->
+error_entry(ErrMap) when is_map(ErrMap) ->
     Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),
     Msg = fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))),
     [
@@ -670,7 +684,9 @@ error_entry(ErrMap) ->
         ~"</span><pre class=\"detail-pre error-msg\">",
         esc(Msg),
         ~"</pre></div>"
-    ].
+    ];
+error_entry(Other) ->
+    error_entry(#{error => fmt(Other)}).
 
 pagination(P, Page, HasNext, FilterQs) ->
     [
@@ -686,7 +702,7 @@ pagination(P, Page, HasNext, FilterQs) ->
 page_link(_P, Label, false, _Qs) ->
     [~"<button class=\"btn btn-sm\" disabled>", Label, ~"</button>"];
 page_link(P, Label, true, Qs) ->
-    [~"<a class=\"btn btn-sm\" href=\"", P, ~"/jobs", Qs, ~"\">", Label, ~"</a>"].
+    [~"<a class=\"btn btn-sm\" href=\"", esc(P), ~"/jobs", esc(Qs), ~"\">", Label, ~"</a>"].
 
 %% ---------------------------------------------------------------------------
 %% query-string helpers (filters <-> URL)
@@ -712,12 +728,30 @@ page_qs(FilterQs, Page) ->
 qs_pair(_Key, ~"") -> [];
 qs_pair(Key, Value) -> [[Key, ~"=", uri_encode(Value)]].
 
+-doc """
+Percent-encode every byte that is not an RFC 3986 unreserved character. Works
+on bytes, so it never fails on a value that is not valid UTF-8.
+""".
 -spec uri_encode(binary()) -> binary().
 uri_encode(Bin) ->
-    case unicode:characters_to_binary(uri_string:quote(Bin)) of
-        B when is_binary(B) -> B;
-        _ -> Bin
-    end.
+    <<<<(encode_byte(Byte))/binary>> || <<Byte>> <= Bin>>.
+
+-spec encode_byte(byte()) -> binary().
+encode_byte(Byte) when
+    Byte >= $a, Byte =< $z;
+    Byte >= $A, Byte =< $Z;
+    Byte >= $0, Byte =< $9;
+    Byte =:= $-;
+    Byte =:= $.;
+    Byte =:= $_;
+    Byte =:= $~
+->
+    <<Byte>>;
+encode_byte(Byte) ->
+    <<$%, (hex_digit(Byte bsr 4)), (hex_digit(Byte band 15))>>.
+
+hex_digit(N) when N < 10 -> $0 + N;
+hex_digit(N) -> $A + N - 10.
 
 %% ---------------------------------------------------------------------------
 %% small shared render helpers
@@ -741,7 +775,7 @@ stat_card(Label, ColorClass, Value) ->
         ~"</div><div class=\"stat-value ",
         ColorClass,
         ~"\">",
-        fmt(Value),
+        text(Value),
         ~"</div></div>"
     ].
 
@@ -750,7 +784,7 @@ stale_alert(0) ->
 stale_alert(Count) ->
     [
         ~"<div class=\"alert alert-red\">",
-        integer_to_binary(Count),
+        text(Count),
         ~" stale job(s) detected - possible zombie processes</div>"
     ].
 
@@ -772,9 +806,35 @@ row(Cells) ->
 td(~"", Body) -> [~"<td>", Body, ~"</td>"];
 td(Cls, Body) -> [~"<td class=\"", Cls, ~"\">", Body, ~"</td>"].
 
+%% The action URL is data on the element; the expression that posts it is the
+%% same constant for every button.
+post_button(Cls, Label, Url) ->
+    [
+        ~"<button class=\"btn btn-sm ",
+        Cls,
+        ~"\" data-board-action=\"",
+        esc(Url),
+        ~"\" data-on:click=\"",
+        ?POST_ACTION,
+        ~"\">",
+        Label,
+        ~"</button>"
+    ].
+
 %% ---------------------------------------------------------------------------
 %% formatting
 %% ---------------------------------------------------------------------------
+
+-spec text(term()) -> binary().
+text(Value) ->
+    esc(fmt(Value)).
+
+timestamp(Value) ->
+    esc(fmt_timestamp(Value)).
+
+-spec count(term()) -> integer().
+count(N) when is_integer(N) -> N;
+count(_) -> 0.
 
 -spec fmt(term()) -> binary().
 fmt(N) when is_integer(N) -> integer_to_binary(N);
@@ -914,7 +974,9 @@ format_errors(Errors) when is_list(Errors) ->
 format_errors(_) ->
     [].
 
-%% HTML-escape text for safe interpolation into element bodies and attributes.
+%% HTML-escape for element bodies and double-quoted attribute values. This is
+%% not enough for a Datastar expression: see the moduledoc.
+-spec esc(term()) -> binary().
 esc(Bin) when is_binary(Bin) ->
     binary:replace(
         binary:replace(
@@ -937,5 +999,11 @@ esc(Bin) when is_binary(Bin) ->
         ~"&#39;",
         [global]
     );
+esc(IoData) when is_list(IoData) ->
+    try iolist_to_binary(IoData) of
+        Bin -> esc(Bin)
+    catch
+        error:badarg -> esc(fmt(IoData))
+    end;
 esc(V) ->
     esc(fmt(V)).

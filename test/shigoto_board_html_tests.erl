@@ -111,7 +111,7 @@ queues_render_action_buttons_test() ->
     B = render(shigoto_board_html:queues_html(queues())),
     ?assert(has(B, ~"/queues/default/pause")),
     ?assert(has(B, ~"/queues/default/resume")),
-    ?assert(has(B, ~"data-on-click")).
+    ?assert(has(B, ~"data-on:click")).
 
 workers_empty_state_test() ->
     B = render(shigoto_board_html:workers_html([])),
@@ -159,7 +159,7 @@ dlq_render_rows_and_redrive_test() ->
     ?assert(has(B, ~"Dead-Letter")),
     ?assert(has(B, ~"/dlq/11/redrive")),
     ?assert(has(B, ~"/dlq/redrive-all")),
-    ?assert(has(B, ~"data-on-click")),
+    ?assert(has(B, ~"data-on:click")),
     ?assert(has(B, ~"kaboom")),
     ?assert(has(B, ~"2026-07-04 08:00:00")).
 
@@ -187,7 +187,8 @@ page_shell_wraps_region_test() ->
     B = render(shigoto_board_html:page(~"queues", ~"/shigoto/sse/queues", ~"<p>x</p>")),
     ?assert(has(B, ~"<!DOCTYPE html>")),
     ?assert(has(B, ~"datastar.js")),
-    ?assert(has(B, ~"data-init=\"@get('/shigoto/sse/queues')\"")),
+    ?assert(has(B, ~"data-board-stream=\"/shigoto/sse/queues\"")),
+    ?assert(has(B, ~"data-init=\"@get(el.dataset.boardStream)\"")),
     ?assert(has(B, ~"id=\"page\"")),
     %% active nav item marked
     ?assert(has(B, ~"class=\"active\"")).
