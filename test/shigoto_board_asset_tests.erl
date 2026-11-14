@@ -4,17 +4,18 @@
 -define(SERVER, shigoto_board_test_server).
 
 asset_test_() ->
-    {setup, fun() -> ?SERVER:start([{prefix, ~"/shigoto"}]) end, fun ?SERVER:stop/1, fun(Server) ->
-        [
-            {"serves the stylesheet", fun() -> serves_stylesheet(Server) end},
-            {"serves the datastar bundle", fun() -> serves_script(Server) end},
-            {"only GET is routed", fun() -> only_get(Server) end},
+    {setup, fun() -> ?SERVER:start([{prefix, ~"/shigoto"}, {auth, none}]) end, fun ?SERVER:stop/1,
+        fun(Server) ->
             [
-                {binary_to_list(Path), fun() -> escapes_are_not_found(Server, Path) end}
-             || Path <- escape_attempts()
+                {"serves the stylesheet", fun() -> serves_stylesheet(Server) end},
+                {"serves the datastar bundle", fun() -> serves_script(Server) end},
+                {"only GET is routed", fun() -> only_get(Server) end},
+                [
+                    {binary_to_list(Path), fun() -> escapes_are_not_found(Server, Path) end}
+                 || Path <- escape_attempts()
+                ]
             ]
-        ]
-    end}.
+        end}.
 
 serves_stylesheet(Server) ->
     Response = ?SERVER:request(Server, ~"GET /shigoto/assets/css/shigoto_board.css HTTP/1.1"),

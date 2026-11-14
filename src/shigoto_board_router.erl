@@ -1,6 +1,8 @@
 -module(shigoto_board_router).
 -behaviour(nova_router).
 
+-include_lib("kernel/include/logger.hrl").
+
 -export([routes/1]).
 
 %% All pages, the per-page SSE streams, the queue/job actions and the static
@@ -12,7 +14,7 @@ routes(_Env) ->
     [
         #{
             prefix => binary_to_list(shigoto_board:prefix()),
-            security => false,
+            security => security(),
             routes => [
                 {"/", fun shigoto_board_page_controller:index/1, #{methods => [get]}},
                 {"/queues", fun shigoto_board_page_controller:queues/1, #{methods => [get]}},
@@ -52,3 +54,24 @@ routes(_Env) ->
             ]
         }
     ].
+
+%% The board can pause queues and re-run or cancel jobs, so it never mounts
+%% without the host having decided who may reach it.
+security() ->
+    case shigoto_board:auth() of
+        {ok, none} ->
+            ?LOG_WARNING(#{
+                msg => ~"shigoto_board_mounted_without_auth",
+                prefix => shigoto_board:prefix()
+            }),
+            false;
+        {ok, {Module, Function}} ->
+            fun Module:Function/1;
+        {error, Reason} ->
+            ?LOG_ERROR(#{
+                msg => ~"shigoto_board_refusing_to_mount",
+                reason => Reason,
+                fix => ~"set {auth, {Module, Function}} or {auth, none} in the shigoto_board env"
+            }),
+            error({shigoto_board_refusing_to_mount, Reason})
+    end.

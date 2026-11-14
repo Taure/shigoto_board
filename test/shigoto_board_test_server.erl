@@ -38,6 +38,11 @@ stop(#{env := Keys, level := Level}) ->
     _ = application:stop(nova),
     _ = application:stop(cowboy),
     _ = application:stop(ranch),
+    %% Nova keeps its routing table in persistent_term and merges into it on
+    %% the next start, first route wins: without this a later fixture would
+    %% be served by the routes of an earlier one.
+    _ = persistent_term:erase(nova_dispatch),
+    _ = persistent_term:erase(nova_apps),
     meck:unload(?MOCKED),
     [application:unset_env(shigoto_board, Key) || Key <- Keys],
     application:unset_env(nova, bootstrap_application),

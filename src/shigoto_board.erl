@@ -1,6 +1,18 @@
 -module(shigoto_board).
 
--export([prefix/0, refresh_ms/0]).
+-moduledoc """
+Configuration of the board, read from the `shigoto_board` application env.
+""".
+
+-export([prefix/0, refresh_ms/0, auth/0]).
+
+-type auth() :: none | {module(), atom()}.
+-type auth_error() ::
+    auth_not_configured
+    | {invalid_auth, term()}
+    | {auth_callback_not_exported, {module(), atom(), 1}}.
+
+-export_type([auth/0, auth_error/0]).
 
 -spec prefix() -> binary().
 prefix() ->
@@ -11,6 +23,34 @@ refresh_ms() ->
     case application:get_env(shigoto_board, refresh_ms, 2000) of
         N when is_integer(N), N > 0 -> N;
         _ -> 2000
+    end.
+
+-doc """
+Who may use the board. There is no default: the host must set `auth` to
+
+- `{Module, Function}`, a Nova security callback `Module:Function(Req)` that is
+  put on every board route, or
+- `none`, the explicit opt-out for a board that is protected some other way.
+
+Anything else is an error and the router refuses to build its routes.
+""".
+-spec auth() -> {ok, auth()} | {error, auth_error()}.
+auth() ->
+    case application:get_env(shigoto_board, auth) of
+        {ok, none} ->
+            {ok, none};
+        {ok, {Module, Function}} when is_atom(Module), is_atom(Function) ->
+            case
+                code:ensure_loaded(Module) =:= {module, Module} andalso
+                    erlang:function_exported(Module, Function, 1)
+            of
+                true -> {ok, {Module, Function}};
+                false -> {error, {auth_callback_not_exported, {Module, Function, 1}}}
+            end;
+        {ok, Other} ->
+            {error, {invalid_auth, Other}};
+        undefined ->
+            {error, auth_not_configured}
     end.
 
 -spec to_bin(term()) -> binary().
