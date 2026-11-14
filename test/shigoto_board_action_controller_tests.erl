@@ -32,6 +32,8 @@ setup() ->
     meck:expect(shigoto_config, pool, 0, my_pool),
     meck:expect(shigoto_config, queues, 0, [{~"default", 10}, {~"mailers", 5}]),
     meck:expect(shigoto_config, fanout_queues, 0, [{~"broadcast", 2, #{}}]),
+    meck:expect(shigoto_config, encryption_keys, 0, []),
+    meck:expect(shigoto_config, encryption_key, 0, undefined),
     meck:new(shigoto_dashboard, [non_strict]),
     meck:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
     meck:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),

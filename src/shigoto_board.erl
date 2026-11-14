@@ -11,7 +11,12 @@ Configuration of the board, read from the `shigoto_board` application env.
     stream_lifetime_ms/0,
     auth/0,
     trusted_origins/0,
+    redact/0,
     queue_names/0
+]).
+
+-define(REDACT_KEYS, [
+    ~"password", ~"passwd", ~"secret", ~"token", ~"authorization", ~"credential", ~"cookie", ~"key"
 ]).
 
 -type auth() :: none | {module(), atom()}.
@@ -88,6 +93,27 @@ trusted_origins() ->
         Origins when is_list(Origins) -> [Origin || Origin <- Origins, is_binary(Origin)];
         _ -> []
     end.
+
+-doc """
+How job `args`, `meta` and error text are masked before they are shown; see
+`m:shigoto_board_redact`. The `redact` env is a list of key names, `all` or
+`{Module, Function}`. Anything else is treated as `all`.
+""".
+-spec redact() -> {keys, [binary()]} | {callback, {module(), atom()}} | all.
+redact() ->
+    case application:get_env(shigoto_board, redact, ?REDACT_KEYS) of
+        Keys when is_list(Keys) ->
+            {keys, [Key || Key <- [key_name(Key) || Key <- Keys], Key =/= <<>>]};
+        {Module, Function} when is_atom(Module), is_atom(Function) ->
+            {callback, {Module, Function}};
+        _ ->
+            all
+    end.
+
+-spec key_name(term()) -> binary().
+key_name(Key) when is_atom(Key) -> key_name(atom_to_binary(Key));
+key_name(Key) when is_binary(Key) -> string:lowercase(Key);
+key_name(_) -> <<>>.
 
 -doc "Names of the queues Shigoto is configured to run, regular and fanout.".
 -spec queue_names() -> [binary()].

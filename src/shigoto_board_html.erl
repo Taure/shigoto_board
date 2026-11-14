@@ -14,10 +14,12 @@ attributes.
 ## Output safety
 
 Job rows are data an attacker may control (worker and queue names, args, tags,
-errors, meta), so two rules hold for everything rendered here:
+errors, meta), so three rules hold for everything rendered here:
 
 - Every dynamic value is HTML-escaped where it is written out (`text/1`,
   `esc/1`), whatever its type.
+- A job's `args`, `meta` and error text pass through
+  `shigoto_board_redact:job/1` before they are written out.
 - No dynamic value is ever part of a Datastar expression. Datastar evaluates
   `data-on:*`, `data-init` and `data-show` values as JavaScript after the HTML
   parser has undone the escaping, so escaping cannot protect them. Expressions
@@ -449,7 +451,8 @@ dlq_html(Jobs) ->
         )
     ].
 
-dlq_row(P, J) ->
+dlq_row(P, J0) ->
+    J = shigoto_board_redact:job(J0),
     IdBin = integer_to_binary(count(maps:get(id, J, 0))),
     row([
         {~"mono", IdBin},
@@ -585,7 +588,8 @@ jobs_table(P, Jobs, FilterQs) ->
         ~"</tbody></table>"
     ].
 
-job_rows(P, Job, Now, FilterQs) ->
+job_rows(P, Job0, Now, FilterQs) ->
+    Job = shigoto_board_redact:job(Job0),
     IdBin = integer_to_binary(count(maps:get(id, Job, 0))),
     Sig = [~"$_open_", IdBin],
     JobState = fmt(maps:get(state, Job, ~"unknown")),
