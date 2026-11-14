@@ -8,6 +8,7 @@ asset_test_() ->
         [
             {"serves the stylesheet", fun() -> serves_stylesheet(Server) end},
             {"serves the datastar bundle", fun() -> serves_script(Server) end},
+            {"only GET is routed", fun() -> only_get(Server) end},
             [
                 {binary_to_list(Path), fun() -> escapes_are_not_found(Server, Path) end}
              || Path <- escape_attempts()
@@ -19,12 +20,37 @@ serves_stylesheet(Server) ->
     Response = ?SERVER:request(Server, ~"GET /shigoto/assets/css/shigoto_board.css HTTP/1.1"),
     ?assertEqual(200, ?SERVER:status(Response)),
     ?assertEqual(~"text/css", ?SERVER:header(~"content-type", Response)),
+    ?assertEqual(~"nosniff", ?SERVER:header(~"x-content-type-options", Response)),
     ?assertNotEqual(nomatch, binary:match(?SERVER:body(Response), ~".nav")).
 
 serves_script(Server) ->
     Response = ?SERVER:request(Server, ~"GET /shigoto/assets/js/datastar.js HTTP/1.1"),
     ?assertEqual(200, ?SERVER:status(Response)),
+    ?assertEqual(~"text/javascript", ?SERVER:header(~"content-type", Response)),
+    ?assertEqual(~"nosniff", ?SERVER:header(~"x-content-type-options", Response)),
     ?assertNotEqual(nomatch, binary:match(?SERVER:body(Response), ~"Datastar")).
+
+only_get(Server) ->
+    Response = ?SERVER:request(Server, ~"POST /shigoto/assets/js/datastar.js HTTP/1.1", [
+        {~"content-length", ~"0"}
+    ]),
+    ?assertEqual(405, ?SERVER:status(Response)).
+
+assets_resolve_inside_priv_test() ->
+    _ = application:load(shigoto_board),
+    PrivDir = filename:absname(code:priv_dir(shigoto_board)),
+    [
+        begin
+            {sendfile, 200, _Headers, {0, Size, Path}, _ContentType} = Asset,
+            ?assert(Size > 0),
+            ?assertEqual(PrivDir, string:slice(filename:absname(Path), 0, length(PrivDir))),
+            ?assertEqual(nomatch, string:find(Path, ".."))
+        end
+     || Asset <- [
+            shigoto_board_asset_controller:stylesheet(#{}),
+            shigoto_board_asset_controller:script(#{})
+        ]
+    ].
 
 escapes_are_not_found(Server, Path) ->
     Response = ?SERVER:request(Server, [~"GET ", Path, ~" HTTP/1.1"]),
@@ -50,6 +76,11 @@ escape_attempts() ->
         ~"/shigoto/assets//etc/passwd",
         ~"/shigoto/assets/%2fetc%2fpasswd",
         ~"/shigoto/assets/js/datastar.js%00.css",
+        ~"/shigoto/assets/js/datastar.js/..",
         ~"/shigoto/assets/js/.datastar.js",
+        ~"/shigoto/assets/js",
+        ~"/shigoto/assets/js/",
+        ~"/shigoto/assets/",
+        ~"/shigoto/assets",
         ~"/shigoto/assets/css/unknown.css"
     ].
