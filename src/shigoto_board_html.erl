@@ -355,9 +355,14 @@ batch_row(B) ->
 progress_bar(Pct) ->
     [
         ~"<div class=\"bar\"><div class=\"bar-fill bar-fill-green\" style=\"width:",
-        integer_to_binary(max(0, min(100, Pct))),
+        integer_to_binary(percent(Pct)),
         ~"%\"></div></div>"
     ].
+
+-spec percent(integer()) -> 0..100.
+percent(Pct) when Pct < 0 -> 0;
+percent(Pct) when Pct > 100 -> 100;
+percent(Pct) -> Pct.
 
 %% ---------------------------------------------------------------------------
 %% cron (static page - no live refresh)
@@ -543,7 +548,7 @@ filter_bar(P, Filters) ->
             ~"Queue",
             [
                 ~"<input class=\"filter-input\" type=\"text\" name=\"queue\" placeholder=\"e.g. default\" value=\"",
-                esc(FQ),
+                text(FQ),
                 ~"\">"
             ]
         ),
@@ -551,7 +556,7 @@ filter_bar(P, Filters) ->
             ~"Worker",
             [
                 ~"<input class=\"filter-input\" type=\"text\" name=\"worker\" placeholder=\"e.g. my_worker\" value=\"",
-                esc(FW),
+                text(FW),
                 ~"\">"
             ]
         ),
@@ -988,7 +993,7 @@ format_errors(_) ->
 
 %% HTML-escape for element bodies and double-quoted attribute values. This is
 %% not enough for a Datastar expression: see the moduledoc.
--spec esc(term()) -> binary().
+-spec esc(iodata()) -> binary().
 esc(Bin) when is_binary(Bin) ->
     binary:replace(
         binary:replace(
@@ -1011,11 +1016,5 @@ esc(Bin) when is_binary(Bin) ->
         ~"&#39;",
         [global]
     );
-esc(IoData) when is_list(IoData) ->
-    try iolist_to_binary(IoData) of
-        Bin -> esc(Bin)
-    catch
-        error:badarg -> esc(fmt(IoData))
-    end;
-esc(V) ->
-    esc(fmt(V)).
+esc(IoList) when is_list(IoList) ->
+    esc(iolist_to_binary(IoList)).

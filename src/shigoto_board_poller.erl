@@ -42,8 +42,9 @@ pid so the caller can monitor it.
 """.
 -spec subscribe(view()) -> {ok, pid()} | {error, too_many_streams | unavailable}.
 subscribe(View) ->
-    try
-        gen_server:call(?MODULE, {subscribe, View})
+    try gen_server:call(?MODULE, {subscribe, View}) of
+        {ok, Poller} when is_pid(Poller) -> {ok, Poller};
+        _ -> {error, too_many_streams}
     catch
         exit:_ -> {error, unavailable}
     end.
@@ -51,19 +52,23 @@ subscribe(View) ->
 -doc "Number of streams currently subscribed.".
 -spec stream_count() -> non_neg_integer().
 stream_count() ->
-    gen_server:call(?MODULE, stream_count).
+    case gen_server:call(?MODULE, stream_count) of
+        Count when is_integer(Count), Count >= 0 -> Count
+    end.
 
 -spec init([]) -> {ok, state()}.
 init([]) ->
     {ok, #{subscribers => #{}, timer => undefined, failing => false}}.
 
 -spec handle_call(term(), gen_server:from(), state()) -> {reply, term(), state()}.
-handle_call({subscribe, View}, {Pid, _Tag}, State = #{subscribers := Subscribers}) ->
-    case is_map_key(Pid, Subscribers) orelse map_size(Subscribers) < shigoto_board:max_streams() of
-        true ->
+handle_call({subscribe, Requested}, {Pid, _Tag}, State = #{subscribers := Subscribers}) ->
+    HasRoom =
+        is_map_key(Pid, Subscribers) orelse map_size(Subscribers) < shigoto_board:max_streams(),
+    case view(Requested) of
+        {ok, View} when HasRoom ->
             _ = erlang:monitor(process, Pid),
             {reply, {ok, self()}, schedule(State#{subscribers := Subscribers#{Pid => View}})};
-        false ->
+        _ ->
             {reply, {error, too_many_streams}, State}
     end;
 handle_call(stream_count, _From, State = #{subscribers := Subscribers}) ->
@@ -77,18 +82,34 @@ handle_cast(_Msg, State) ->
 
 -spec handle_info(term(), state()) -> {noreply, state()}.
 handle_info(tick, State = #{subscribers := Subscribers}) ->
-    Views = lists:usort(maps:values(Subscribers)),
-    Frames = #{View => frame(View) || View <- Views},
-    _ = [
-        Pid ! {shigoto_board_frame, Frame}
-     || Pid := View <- Subscribers, {ok, Frame} <- [maps:get(View, Frames)]
-    ],
-    Failed = [View || View := error <- Frames],
+    Failed = [View || View := Pids <- audiences(Subscribers), not broadcast(View, Pids)],
     {noreply, schedule(report(Failed, State#{timer := undefined}))};
 handle_info({'DOWN', _Ref, process, Pid, _Reason}, State = #{subscribers := Subscribers}) ->
     {noreply, State#{subscribers := maps:remove(Pid, Subscribers)}};
 handle_info(_Info, State) ->
     {noreply, State}.
+
+-spec view(term()) -> {ok, view()} | error.
+view({Page, undefined}) when is_atom(Page) -> {ok, {Page, undefined}};
+view({Page, Filters}) when is_atom(Page), is_map(Filters) -> {ok, {Page, Filters}};
+view(_) -> error.
+
+-spec audiences(#{pid() => view()}) -> #{view() => [pid()]}.
+audiences(Subscribers) ->
+    maps:groups_from_list(
+        fun({_Pid, View}) -> View end, fun({Pid, _View}) -> Pid end, maps:to_list(Subscribers)
+    ).
+
+%% Renders `View` once and sends the frame to every stream showing it.
+-spec broadcast(view(), [pid()]) -> boolean().
+broadcast(View, Pids) ->
+    case frame(View) of
+        {ok, Frame} ->
+            _ = [Pid ! {shigoto_board_frame, Frame} || Pid <- Pids],
+            true;
+        error ->
+            false
+    end.
 
 -spec schedule(state()) -> state().
 schedule(State = #{subscribers := Subscribers, timer := undefined}) when

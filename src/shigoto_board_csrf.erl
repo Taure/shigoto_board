@@ -120,7 +120,7 @@ ascii_lowercase_byte(Byte) -> Byte.
 
 token_matches(Req) ->
     case {cookie(Req), header(?HEADER, Req)} of
-        {{ok, Cookie}, Sent} when byte_size(Sent) =:= ?TOKEN_CHARS ->
+        {{ok, Cookie}, Sent} when is_binary(Sent), byte_size(Sent) =:= ?TOKEN_CHARS ->
             case crypto:hash_equals(Cookie, Sent) of
                 true -> ok;
                 false -> {error, token_mismatch}
@@ -138,7 +138,7 @@ cookie(Req) ->
     try cowboy_req:parse_cookies(Req) of
         Cookies ->
             case lists:keyfind(?COOKIE, 1, Cookies) of
-                {_, Token} when byte_size(Token) =:= ?TOKEN_CHARS ->
+                {_, Token} when is_binary(Token), byte_size(Token) =:= ?TOKEN_CHARS ->
                     case well_formed(Token) of
                         true -> {ok, Token};
                         false -> error

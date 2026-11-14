@@ -10,16 +10,21 @@ treats `.`, `..` or encoded segments in a request path.
 
 -export([stylesheet/1, script/1]).
 
+-type reply() ::
+    {sendfile, 200, map(), {0, non_neg_integer(), file:filename_all()}, binary()}
+    | {status, 404}.
+
 -doc "GET <prefix>/assets/css/shigoto_board.css".
--spec stylesheet(cowboy_req:req()) -> tuple().
+-spec stylesheet(map()) -> reply().
 stylesheet(_Req) ->
     send("static/assets/css/shigoto_board.css", ~"text/css").
 
 -doc "GET <prefix>/assets/js/datastar.js".
--spec script(cowboy_req:req()) -> tuple().
+-spec script(map()) -> reply().
 script(_Req) ->
     send("static/assets/js/datastar.js", ~"text/javascript").
 
+-spec send(string(), binary()) -> reply().
 send(Asset, ContentType) ->
     case code:priv_dir(shigoto_board) of
         {error, bad_name} ->

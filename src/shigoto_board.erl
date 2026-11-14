@@ -112,8 +112,12 @@ redact() ->
 
 -spec key_name(term()) -> binary().
 key_name(Key) when is_atom(Key) -> key_name(atom_to_binary(Key));
-key_name(Key) when is_binary(Key) -> string:lowercase(Key);
+key_name(Key) when is_binary(Key) -> <<<<(ascii_lowercase(Byte))>> || <<Byte>> <= Key>>;
 key_name(_) -> <<>>.
+
+-spec ascii_lowercase(byte()) -> byte().
+ascii_lowercase(Byte) when Byte >= $A, Byte =< $Z -> Byte + 32;
+ascii_lowercase(Byte) -> Byte.
 
 -doc "Names of the queues Shigoto is configured to run, regular and fanout.".
 -spec queue_names() -> [binary()].

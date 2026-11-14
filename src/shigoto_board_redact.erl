@@ -31,6 +31,8 @@ under an unremarkable key is shown. Use `all` or a hook when that matters.
 
 -export([job/1]).
 
+-type pattern() :: none | {re:mp(), re:mp(), re:mp()}.
+
 -define(REDACTED, ~"[redacted]").
 -define(ENCRYPTED, ~"[encrypted]").
 
@@ -55,6 +57,7 @@ job(Job) ->
     end.
 
 %% Failing closed: if Shigoto cannot say, the arguments are treated as sensitive.
+-spec encryption_enabled() -> boolean().
 encryption_enabled() ->
     try
         shigoto_crypto:is_enabled()
@@ -62,10 +65,12 @@ encryption_enabled() ->
         _:_ -> true
     end.
 
+-spec hidden(map(), binary()) -> map().
 hidden(Job, Label) ->
     Errors = [#{~"attempt" => attempt(Error), ~"error" => ?REDACTED} || Error <- errors(Job)],
     Job#{args => Label, meta => Label, errors => Errors}.
 
+-spec masked(map(), [binary()]) -> map().
 masked(Job, Keys) ->
     Pattern = pattern(Keys),
     Errors = [masked_error(Error, Pattern) || Error <- errors(Job)],
@@ -77,6 +82,7 @@ masked(Job, Keys) ->
     maps:merge(Job, Fields#{errors => Errors}).
 
 %% args and meta arrive as a JSON document (binary) or an already decoded map.
+-spec document(term(), [binary()], pattern()) -> term().
 document(Value, Keys, Pattern) when is_map(Value) ->
     values(Value, Keys, Pattern);
 document(Value, Keys, Pattern) when is_binary(Value) ->
@@ -84,13 +90,14 @@ document(Value, Keys, Pattern) when is_binary(Value) ->
         <<"enc:", _/binary>> ->
             ?ENCRYPTED;
         Decoded ->
-            iolist_to_binary(json:encode(values(Decoded, Keys, Pattern)))
+            iolist_to_binary(json:encode(values(Decoded, Keys, Pattern), fun json:encode_value/2))
     catch
         _:_ -> ?REDACTED
     end;
 document(Value, _Keys, _Pattern) ->
     Value.
 
+-spec values(term(), [binary()], pattern()) -> term().
 values(Map, Keys, Pattern) when is_map(Map) ->
     #{Key => entry(Key, Value, Keys, Pattern) || Key := Value <- Map};
 values(List, Keys, Pattern) when is_list(List) ->
@@ -102,20 +109,23 @@ values(Text, _Keys, Pattern) when is_binary(Text) ->
 values(Other, _Keys, _Pattern) ->
     Other.
 
+-spec entry(term(), term(), [binary()], pattern()) -> term().
 entry(Key, Value, Keys, Pattern) ->
     case sensitive(Key, Keys) of
         true -> ?REDACTED;
         false -> values(Value, Keys, Pattern)
     end.
 
+-spec sensitive(term(), [binary()]) -> boolean().
 sensitive(Key, Keys) when is_binary(Key) ->
     Name = ascii_lowercase(Key),
-    lists:any(fun(Fragment) -> binary:match(Name, Fragment) =/= nomatch end, Keys);
+    [Fragment || Fragment <- Keys, binary:match(Name, Fragment) =/= nomatch] =/= [];
 sensitive(Key, Keys) when is_atom(Key) ->
     sensitive(atom_to_binary(Key), Keys);
 sensitive(_Key, _Keys) ->
     false.
 
+-spec masked_error(term(), pattern()) -> map().
 masked_error(Error, Pattern) when is_map(Error) ->
     maps:merge(
         maps:without([error, attempt], Error),
@@ -124,11 +134,13 @@ masked_error(Error, Pattern) when is_map(Error) ->
 masked_error(Error, Pattern) ->
     #{~"attempt" => ~"?", ~"error" => text(printed(Error), Pattern)}.
 
+-spec attempt(term()) -> term().
 attempt(Error) when is_map(Error) ->
     maps:get(~"attempt", Error, maps:get(attempt, Error, ~"?"));
 attempt(_Error) ->
     ~"?".
 
+-spec error_text(map()) -> binary().
 error_text(Error) ->
     printed(maps:get(~"error", Error, maps:get(error, Error, ~"unknown"))).
 
@@ -154,39 +166,57 @@ errors(Job) ->
 
 %% Free text: credentials in an authorization header, then `name <op> value`
 %% for every sensitive name, in JSON, Erlang term and query-string notation.
--spec text(binary(), term()) -> binary().
+-spec text(binary(), pattern()) -> binary().
 text(Text, none) ->
     Text;
 text(Text, {Scheme, Named, Paired}) ->
     try
-        Step1 = re:replace(Text, Scheme, ~"\\1 [redacted]", [global, {return, binary}]),
-        Step2 = re:replace(Step1, Named, ~"\\1[redacted]", [global, {return, binary}]),
-        re:replace(Step2, Paired, ~"\\1[redacted]", [global, {return, binary}])
+        Step1 = replace(Text, Scheme, ~"\\1 [redacted]"),
+        Step2 = replace(Step1, Named, ~"\\1[redacted]"),
+        replace(Step2, Paired, ~"\\1[redacted]")
     catch
         _:_ -> ?REDACTED
     end.
 
+-spec replace(binary(), re:mp(), binary()) -> binary().
+replace(Text, Pattern, Replacement) ->
+    case re:replace(Text, Pattern, Replacement, [global, {return, binary}]) of
+        Replaced when is_binary(Replaced) -> Replaced
+    end.
+
+-spec pattern([binary()]) -> pattern().
 pattern([]) ->
     none;
 pattern(Keys) ->
-    Name = [~"(?:", lists:join(~"|", [escape(Key) || Key <- Keys]), ~")[A-Za-z0-9_.-]*"],
+    <<"|", Names/binary>> = <<<<"|", (escape(Key))/binary>> || Key <- Keys>>,
+    Name = <<"(?:", Names/binary, ")[A-Za-z0-9_.-]*">>,
     Quoted = ~"<<\"(?:[^\"\\\\]|\\\\.)*\">>|\"(?:[^\"\\\\]|\\\\.)*\"",
-    Value = [Quoted, ~"|<<[^>]*>>|'[^']*'|[^\\s,;&}\\])]+"],
-    {ok, Scheme} = re:compile(~"(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"),
-    {ok, Named} = re:compile([
-        ~"(?i)(", Name, ~"[\\\\\"'>]*\\s*(?:=>|:=|=|:)\\s*)(?:", Value, ~")"
-    ]),
-    {ok, Paired} = re:compile([~"(?i)(", Name, ~"[\\\\\"'>]*\\s*,\\s*)(?:", Quoted, ~")"]),
-    {Scheme, Named, Paired}.
+    Value = <<Quoted/binary, "|<<[^>]*>>|'[^']*'|[^\\s,;&}\\])]+">>,
+    {
+        compiled(~"(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"),
+        compiled(
+            <<"(?i)(", Name/binary, "[\\\\\"'>]*\\s*(?:=>|:=|=|:)\\s*)(?:", Value/binary, ")">>
+        ),
+        compiled(<<"(?i)(", Name/binary, "[\\\\\"'>]*\\s*,\\s*)(?:", Quoted/binary, ")">>)
+    }.
 
+-spec compiled(binary()) -> re:mp().
+compiled(Regex) ->
+    {ok, Pattern} = re:compile(Regex),
+    Pattern.
+
+-spec escape(binary()) -> binary().
 escape(Key) ->
     <<<<(escape_byte(Byte))/binary>> || <<Byte>> <= Key>>.
 
+-spec escape_byte(byte()) -> binary().
 escape_byte(Byte) when Byte >= $a, Byte =< $z; Byte >= $0, Byte =< $9; Byte =:= $_ -> <<Byte>>;
 escape_byte(Byte) -> <<"\\x", (binary:encode_hex(<<Byte>>))/binary>>.
 
+-spec ascii_lowercase(binary()) -> binary().
 ascii_lowercase(Bin) ->
     <<<<(ascii_lowercase_byte(Byte))>> || <<Byte>> <= Bin>>.
 
+-spec ascii_lowercase_byte(byte()) -> byte().
 ascii_lowercase_byte(Byte) when Byte >= $A, Byte =< $Z -> Byte + 32;
 ascii_lowercase_byte(Byte) -> Byte.

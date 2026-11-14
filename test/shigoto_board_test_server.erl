@@ -75,7 +75,7 @@ open(#{port := Port}, Bytes) ->
     Socket.
 
 -doc "Everything the socket delivers within `Timeout` ms (or until it closes).".
--spec read(gen_tcp:socket(), timeout()) -> {open | closed, binary()}.
+-spec read(gen_tcp:socket(), non_neg_integer()) -> {open | closed, binary()}.
 read(Socket, Timeout) ->
     read(Socket, erlang:monotonic_time(millisecond) + Timeout, <<>>).
 
@@ -84,40 +84,47 @@ status({Status, _Headers, _Body}) -> Status.
 
 -spec header(binary(), response()) -> binary() | undefined.
 header(Name, {_Status, Headers, _Body}) ->
-    proplists:get_value(Name, Headers).
+    case lists:keyfind(Name, 1, Headers) of
+        {Name, Value} when is_binary(Value) -> Value;
+        _ -> undefined
+    end.
 
 -spec body(response()) -> binary().
 body({_Status, _Headers, Body}) -> Body.
 
+-spec read(gen_tcp:socket(), integer(), binary()) -> {open | closed, binary()}.
 read(Socket, Deadline, Acc) ->
-    case max(0, Deadline - erlang:monotonic_time(millisecond)) of
-        0 ->
-            {open, Acc};
-        Left ->
+    case Deadline - erlang:monotonic_time(millisecond) of
+        Left when Left > 0 ->
             case gen_tcp:recv(Socket, 0, Left) of
-                {ok, Data} -> read(Socket, Deadline, <<Acc/binary, Data/binary>>);
-                {error, timeout} -> {open, Acc};
-                {error, _Closed} -> {closed, Acc}
-            end
+                {ok, Data} when is_binary(Data) ->
+                    read(Socket, Deadline, <<Acc/binary, Data/binary>>);
+                {error, timeout} ->
+                    {open, Acc};
+                _Closed ->
+                    {closed, Acc}
+            end;
+        _ ->
+            {open, Acc}
     end.
 
 read_until_closed(Socket, Acc) ->
     case gen_tcp:recv(Socket, 0, 5000) of
-        {ok, Data} -> read_until_closed(Socket, <<Acc/binary, Data/binary>>);
-        {error, _} -> Acc
+        {ok, Data} when is_binary(Data) -> read_until_closed(Socket, <<Acc/binary, Data/binary>>);
+        _ -> Acc
     end.
 
 stop_board_supervisor() ->
     case whereis(shigoto_board_sup) of
-        undefined ->
-            ok;
-        Sup ->
+        Sup when is_pid(Sup) ->
             Monitor = erlang:monitor(process, Sup),
             exit(Sup, shutdown),
             receive
                 {'DOWN', Monitor, process, Sup, _Reason} -> ok
             after 5000 -> error(board_supervisor_did_not_stop)
-            end
+            end;
+        _ ->
+            ok
     end.
 
 header_lines(Headers) ->

@@ -19,8 +19,8 @@ token_test_() ->
         ]}.
 
 issues_a_random_token_with_a_scoped_cookie() ->
-    {Token, Req} = ?M:token(#{headers => #{}}),
-    {Other, _} = ?M:token(#{headers => #{}}),
+    {Token, Req} = ?M:token(req([])),
+    {Other, _} = ?M:token(req([])),
     ?assertEqual(43, byte_size(Token)),
     ?assertNotEqual(Token, Other),
     Cookie = set_cookie(Req),
@@ -32,13 +32,13 @@ issues_a_random_token_with_a_scoped_cookie() ->
     ?assertNot(has(Cookie, ~"Domain")).
 
 reuses_a_well_formed_cookie() ->
-    Req = #{headers => #{~"cookie" => <<"a=b; shigoto_board_csrf=", ?TOKEN/binary>>}},
+    Req = req([{~"cookie", <<"a=b; shigoto_board_csrf=", ?TOKEN/binary>>}]),
     ?assertEqual({?TOKEN, Req}, ?M:token(Req)).
 
 replaces_a_malformed_cookie() ->
     [
         begin
-            {Token, Req} = ?M:token(#{headers => #{~"cookie" => Header}}),
+            {Token, Req} = ?M:token(req([{~"cookie", Header}])),
             ?assertEqual({Header, 43}, {Header, byte_size(Token)}),
             ?assertMatch(#{resp_cookies := #{~"shigoto_board_csrf" := _}}, Req)
         end
@@ -52,8 +52,8 @@ replaces_a_malformed_cookie() ->
     ].
 
 marks_the_cookie_secure_over_https() ->
-    {_, Tls} = ?M:token(#{scheme => ~"https", headers => #{}}),
-    {_, Proxied} = ?M:token(#{headers => #{~"x-forwarded-proto" => ~"https"}}),
+    {_, Tls} = ?M:token((req([]))#{scheme => ~"https"}),
+    {_, Proxied} = ?M:token(req([{~"x-forwarded-proto", ~"https"}])),
     ?assert(has(set_cookie(Tls), ~"; Secure")),
     ?assert(has(set_cookie(Proxied), ~"; Secure")).
 
@@ -120,31 +120,28 @@ verify_cases() ->
     ].
 
 trusted_origin_is_accepted() ->
-    Headers = [
-        {~"origin", ~"http://ops.example.com"},
-        {~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>},
-        {~"x-csrf-token", ?TOKEN}
-    ],
+    Token = [{~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>}, {~"x-csrf-token", ?TOKEN}],
+    Headers = [{~"origin", ~"http://ops.example.com"} | Token],
     ?assertEqual({error, origin_mismatch}, ?M:verify(req(Headers))),
     application:set_env(shigoto_board, trusted_origins, [~"http://ops.example.com"]),
     ?assertEqual(ok, ?M:verify(req(Headers))),
     ?assertEqual(
         {error, origin_mismatch},
-        ?M:verify(req([{~"origin", ~"http://ops.example.com.evil.test"} | tl(Headers)]))
+        ?M:verify(req([{~"origin", ~"http://ops.example.com.evil.test"} | Token]))
     ),
     application:set_env(shigoto_board, trusted_origins, not_a_list),
     ?assertEqual({error, origin_mismatch}, ?M:verify(req(Headers))).
 
 http2_request_without_host_header() ->
-    Headers = #{~"cookie" => <<"shigoto_board_csrf=", ?TOKEN/binary>>, ~"x-csrf-token" => ?TOKEN},
+    Token = [{~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>}, {~"x-csrf-token", ?TOKEN}],
     Req = fun(Origin, Port) ->
-        #{host => ~"board.test", port => Port, headers => Headers#{~"origin" => Origin}}
+        (without_host([{~"origin", Origin} | Token]))#{host => ~"board.test", port => Port}
     end,
     ?assertEqual(ok, ?M:verify(Req(~"https://board.test", 443))),
     ?assertEqual(ok, ?M:verify(Req(~"https://board.test:8443", 8443))),
     ?assertEqual({error, origin_mismatch}, ?M:verify(Req(~"https://board.test", 8443))),
     ?assertEqual({error, origin_mismatch}, ?M:verify(Req(~"https://evil.test", 443))),
-    ?assertEqual({error, origin_mismatch}, ?M:verify(#{headers => Headers#{~"origin" => ~"x"}})).
+    ?assertEqual({error, origin_mismatch}, ?M:verify(without_host([{~"origin", ~"x"} | Token]))).
 
 hostile_headers_never_crash() ->
     [
@@ -152,7 +149,7 @@ hostile_headers_never_crash() ->
      || Name <- [~"origin", ~"sec-fetch-site", ~"cookie", ~"x-csrf-token", ~"host"],
         Value <- [<<255, 254>>, ~"", binary:copy(~"a", 100000), <<0>>, ~"=;;=", ~"http://"]
     ],
-    ?assertEqual({error, origin_missing}, ?M:verify(#{})).
+    ?assertEqual({error, origin_missing}, ?M:verify(maps:without([headers], req([])))).
 
 %% ---------------------------------------------------------------------------
 %% over HTTP
@@ -254,6 +251,9 @@ post(Server, Path, Headers) ->
 
 req(Headers) ->
     #{headers => maps:merge(#{~"host" => ~"board.test"}, maps:from_list(Headers))}.
+
+without_host(Headers) ->
+    #{headers => maps:from_list(Headers)}.
 
 set_cookie(#{resp_cookies := #{~"shigoto_board_csrf" := Cookie}}) ->
     iolist_to_binary(Cookie).

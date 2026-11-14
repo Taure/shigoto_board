@@ -39,12 +39,14 @@ only_get(Server) ->
 
 assets_resolve_inside_priv_test() ->
     _ = application:load(shigoto_board),
-    PrivDir = filename:absname(code:priv_dir(shigoto_board)),
+    Dir = code:priv_dir(shigoto_board),
+    ?assert(is_list(Dir)),
+    PrivDir = filename:absname(lists:flatten(io_lib:format(~"~ts", [Dir]))),
     [
         begin
             {sendfile, 200, _Headers, {0, Size, Path}, _ContentType} = Asset,
             ?assert(Size > 0),
-            ?assertEqual(PrivDir, string:slice(filename:absname(Path), 0, length(PrivDir))),
+            ?assertNotEqual(nomatch, string:prefix(filename:absname(Path), PrivDir)),
             ?assertEqual(nomatch, string:find(Path, ".."))
         end
      || Asset <- [

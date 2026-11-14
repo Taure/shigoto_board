@@ -46,11 +46,11 @@ stop_poller(Pid) ->
 one_render_per_view_whatever_the_audience() ->
     Viewers = [viewer({queues, undefined}) || _ <- lists:seq(1, 8)],
     ?POLLER ! tick,
-    Frames = [frame_from(Viewer) || Viewer <- Viewers],
+    [Frame | _] = Frames = [frame_from(Viewer) || Viewer <- Viewers],
     ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])),
-    ?assertEqual(1, length(lists:usort(Frames))),
-    ?assertNotEqual(nomatch, binary:match(hd(Frames), ~"datastar-patch-elements")),
-    ?assertNotEqual(nomatch, binary:match(hd(Frames), ~"selector #page")),
+    ?assertEqual([Frame], lists:usort(Frames)),
+    ?assertNotEqual(nomatch, binary:match(Frame, ~"datastar-patch-elements")),
+    ?assertNotEqual(nomatch, binary:match(Frame, ~"selector #page")),
     ?POLLER ! tick,
     _ = [frame_from(Viewer) || Viewer <- Viewers],
     ?assertEqual(2, meck:num_calls(shigoto_dashboard, queue_stats, [])).

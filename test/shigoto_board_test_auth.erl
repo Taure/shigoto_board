@@ -4,9 +4,12 @@
 -export([operators_only/1, not_a_callback/0]).
 
 operators_only(Req) ->
-    {ok, {User, Password}} = application:get_env(shigoto_board, test_login),
-    case cowboy_req:header(~"authorization", Req) of
-        <<"Basic ", Given/binary>> ->
+    case
+        {application:get_env(shigoto_board, test_login), cowboy_req:header(~"authorization", Req)}
+    of
+        {{ok, {User, Password}}, <<"Basic ", Given/binary>>} when
+            is_binary(User), is_binary(Password)
+        ->
             Expected = base64:encode(<<User/binary, ":", Password/binary>>),
             same(Given, Expected) orelse challenge();
         _ ->
