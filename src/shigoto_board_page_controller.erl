@@ -2,7 +2,7 @@
 -moduledoc """
 Nova controllers for the board pages.
 
-Each page server-renders the full shell (`shigoto_board_html:page/3`) with a
+Each page server-renders the full shell (`shigoto_board_html:page/4`) with a
 first-paint snapshot and a `data-init` stream path; the stream
 (`shigoto_board_sse`) then repaints the live region. `page_inner/2` is the
 single place that maps a page to its data + HTML, so the first paint and the
@@ -34,31 +34,31 @@ live patches always agree. Cron is a static page (no stream).
 %% controllers
 %% ---------------------------------------------------------------------------
 
-index(_Req) ->
-    full(~"", stream_path(~"overview"), page_inner(overview, undefined)).
+index(Req) ->
+    full(Req, ~"", stream_path(~"overview"), page_inner(overview, undefined)).
 
-queues(_Req) ->
-    full(~"queues", stream_path(~"queues"), page_inner(queues, undefined)).
+queues(Req) ->
+    full(Req, ~"queues", stream_path(~"queues"), page_inner(queues, undefined)).
 
-workers(_Req) ->
-    full(~"workers", stream_path(~"workers"), page_inner(workers, undefined)).
+workers(Req) ->
+    full(Req, ~"workers", stream_path(~"workers"), page_inner(workers, undefined)).
 
-batches(_Req) ->
-    full(~"batches", stream_path(~"batches"), page_inner(batches, undefined)).
+batches(Req) ->
+    full(Req, ~"batches", stream_path(~"batches"), page_inner(batches, undefined)).
 
-failures(_Req) ->
-    full(~"failures", stream_path(~"failures"), page_inner(failures, undefined)).
+failures(Req) ->
+    full(Req, ~"failures", stream_path(~"failures"), page_inner(failures, undefined)).
 
-dlq(_Req) ->
-    full(~"dlq", stream_path(~"dlq"), page_inner(dlq, undefined)).
+dlq(Req) ->
+    full(Req, ~"dlq", stream_path(~"dlq"), page_inner(dlq, undefined)).
 
-cron(_Req) ->
+cron(Req) ->
     %% Static page - cron entries are config, not runtime state.
-    full(~"cron", none, page_inner(cron, undefined)).
+    full(Req, ~"cron", none, page_inner(cron, undefined)).
 
 jobs(Req) ->
     Filters = filters_from_qs(cowboy_req:parse_qs(Req)),
-    full(~"jobs", jobs_stream_path(Filters), page_inner(jobs, Filters)).
+    full(Req, ~"jobs", jobs_stream_path(Filters), page_inner(jobs, Filters)).
 
 %% ---------------------------------------------------------------------------
 %% shared render dispatch
@@ -178,9 +178,11 @@ page_of(Filters) ->
 %% internal
 %% ---------------------------------------------------------------------------
 
-full(Active, StreamPath, Inner) ->
-    Body = shigoto_board_html:page(Active, StreamPath, Inner),
-    {status, 200, shigoto_board_html:csp_headers(), iolist_to_binary(Body)}.
+%% The fifth element hands Nova the request that carries the CSRF cookie.
+full(Req0, Active, StreamPath, Inner) ->
+    {Token, Req} = shigoto_board_csrf:token(Req0),
+    Body = shigoto_board_html:page(Active, StreamPath, Inner, Token),
+    {status, 200, shigoto_board_html:csp_headers(), iolist_to_binary(Body), Req}.
 
 stream_path(Page) ->
     <<(shigoto_board:prefix())/binary, "/sse/", Page/binary>>.

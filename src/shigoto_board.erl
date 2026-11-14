@@ -4,7 +4,7 @@
 Configuration of the board, read from the `shigoto_board` application env.
 """.
 
--export([prefix/0, refresh_ms/0, auth/0, queue_names/0]).
+-export([prefix/0, refresh_ms/0, auth/0, trusted_origins/0, queue_names/0]).
 
 -type auth() :: none | {module(), atom()}.
 -type auth_error() ::
@@ -51,6 +51,18 @@ auth() ->
             {error, {invalid_auth, Other}};
         undefined ->
             {error, auth_not_configured}
+    end.
+
+-doc """
+Extra origins (`~"https://ops.example.com"`) whose POST requests are accepted
+when the browser sends no `Sec-Fetch-Site` header. Empty by default; see
+`m:shigoto_board_csrf`.
+""".
+-spec trusted_origins() -> [binary()].
+trusted_origins() ->
+    case application:get_env(shigoto_board, trusted_origins, []) of
+        Origins when is_list(Origins) -> [Origin || Origin <- Origins, is_binary(Origin)];
+        _ -> []
     end.
 
 -doc "Names of the queues Shigoto is configured to run, regular and fanout.".

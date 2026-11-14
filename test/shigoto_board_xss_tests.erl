@@ -8,6 +8,9 @@ be the board's own constants.
 -include_lib("eunit/include/eunit.hrl").
 
 -define(HTML, shigoto_board_html).
+-define(POST_ACTION,
+    ~"@post(el.dataset.boardAction, {headers: {'x-csrf-token': document.body.dataset.boardCsrf}})"
+).
 
 -define(TAGS, [
     ~"!DOCTYPE",
@@ -61,6 +64,7 @@ be the board's own constants.
     ~"disabled",
     ~"data-board-stream",
     ~"data-board-action",
+    ~"data-board-csrf",
     ~"data-init",
     ~"data-show",
     ~"data-on:click"
@@ -109,7 +113,7 @@ renderers() ->
         {"failures", fun(X) -> ?HTML:failures_html([job(X, ~"executing")]) end},
         {"dlq", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")]) end},
         {"page shell", fun(X) ->
-            ?HTML:page(~"jobs", ~"/shigoto/sse/jobs?page=1", ?HTML:queues_html([queue(X)]))
+            ?HTML:page(~"jobs", ~"/shigoto/sse/jobs?page=1", ?HTML:queues_html([queue(X)]), X)
         end},
         {"jobs page from a hostile query string", fun(X) ->
             jobs_page([{~"state", X}, {~"queue", X}, {~"worker", X}, {~"page", X}])
@@ -120,7 +124,7 @@ jobs_page(Qs) ->
     meck:new(shigoto_dashboard, [non_strict]),
     meck:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
     try
-        {status, 200, _Headers, Body} =
+        {status, 200, _Headers, Body, _Req} =
             shigoto_board_page_controller:jobs(#{qs => cow_qs:qs(Qs)}),
         Body
     after
@@ -223,7 +227,7 @@ check_attribute(Tag, {Name, Value}) ->
 check_value(_Tag, ~"data-init", Value) ->
     ?assertEqual(~"@get(el.dataset.boardStream)", Value);
 check_value(~"button", ~"data-on:click", Value) ->
-    ?assertEqual(~"@post(el.dataset.boardAction)", Value);
+    ?assertEqual(?POST_ACTION, Value);
 check_value(~"tr", ~"data-on:click", Value) ->
     ?assertEqual(match, re:run(Value, ~"^\\$_open_[0-9]+ = !\\$_open_[0-9]+$", [{capture, none}]));
 check_value(_Tag, ~"data-show", Value) ->
@@ -271,11 +275,14 @@ attribute([Name]) -> {Name, ~""};
 attribute([Name, Value]) -> {Name, Value}.
 
 unescape(Value) ->
-    lists:foldl(
-        fun({Entity, Char}, Acc) -> binary:replace(Acc, Entity, Char, [global]) end,
-        Value,
-        [{~"&lt;", ~"<"}, {~"&gt;", ~">"}, {~"&quot;", ~"\""}, {~"&#39;", ~"'"}, {~"&amp;", ~"&"}]
-    ).
+    unescape(Value, [
+        {~"&lt;", ~"<"}, {~"&gt;", ~">"}, {~"&quot;", ~"\""}, {~"&#39;", ~"'"}, {~"&amp;", ~"&"}
+    ]).
+
+unescape(Value, []) ->
+    Value;
+unescape(Value, [{Entity, Char} | Rest]) ->
+    unescape(binary:replace(Value, Entity, Char, [global]), Rest).
 
 count(Html, Needle) ->
     length(binary:matches(Html, Needle)).
@@ -309,7 +316,7 @@ queue_name_never_reaches_an_expression_test() ->
             ~"data-board-action=\"/shigoto/queues/x%27%29%3Balert%28document.domain%29%3B%2F%2F/pause\""
         )
     ),
-    ?assertEqual(2, count(Html, ~"data-on:click=\"@post(el.dataset.boardAction)\"")).
+    ?assertEqual(2, count(Html, <<"data-on:click=\"", ?POST_ACTION/binary, "\"">>)).
 
 error_text_and_args_are_escaped_test() ->
     Evil = ~"<script>alert(1)</script>",

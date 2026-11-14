@@ -93,14 +93,14 @@ cleanup(_) ->
     application:unset_env(shigoto_board, prefix).
 
 index_returns_full_page() ->
-    {status, 200, Headers, Body} = ?M:index(#{}),
+    {status, 200, Headers, Body, _Req} = ?M:index(#{}),
     ?assertMatch(#{~"content-security-policy" := _}, Headers),
     ?assert(is_binary(Body)),
     ?assert(binary:match(Body, ~"<!DOCTYPE html>") =/= nomatch),
     ?assert(binary:match(Body, ~"/shigoto/sse/overview") =/= nomatch).
 
 jobs_uses_qs_filters() ->
-    {status, 200, _H, Body} = ?M:jobs(#{qs => ~"state=available&page=2"}),
+    {status, 200, _H, Body, _Req} = ?M:jobs(#{qs => ~"state=available&page=2"}),
     %% stream path carries the filters + page
     ?assert(binary:match(Body, ~"/sse/jobs?state=available&amp;page=2") =/= nomatch),
     %% search was called with the parsed filter + correct offset

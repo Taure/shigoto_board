@@ -16,7 +16,8 @@ action_test_() ->
         fun unknown_queue_is_rejected/0,
         fun queue_name_is_percent_decoded/0,
         fun fanout_queue_is_accepted/0,
-        fun job_id_must_be_a_positive_integer/0
+        fun job_id_must_be_a_positive_integer/0,
+        fun unverified_request_never_reaches_shigoto/0
     ]}.
 
 setup() ->
@@ -41,7 +42,18 @@ cleanup(_) ->
     application:unset_env(shigoto_board, prefix).
 
 req(Bindings, Qs) ->
-    #{bindings => Bindings, qs => Qs}.
+    same_origin(#{bindings => Bindings, qs => Qs}).
+
+same_origin(Req) ->
+    Token = binary:copy(~"t", 43),
+    Req#{
+        headers => #{
+            ~"host" => ~"board.test",
+            ~"sec-fetch-site" => ~"same-origin",
+            ~"cookie" => <<"shigoto_board_csrf=", Token/binary>>,
+            ~"x-csrf-token" => Token
+        }
+    }.
 
 pause_calls_shigoto_and_patches() ->
     {status, 200, Headers, Body} = ?M:pause_queue(req(#{~"queue" => ~"default"}, ~"")),
@@ -104,8 +116,8 @@ unknown_queue_is_rejected() ->
             ~"%ff%fe"
         ]
     ],
-    ?assertEqual({status, 404}, ?M:pause_queue(#{bindings => #{~"queue" => 42}})),
-    ?assertEqual({status, 404}, ?M:pause_queue(#{})),
+    ?assertEqual({status, 404}, ?M:pause_queue(same_origin(#{bindings => #{~"queue" => 42}}))),
+    ?assertEqual({status, 404}, ?M:pause_queue(same_origin(#{}))),
     ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
     ?assertEqual(0, meck:num_calls(shigoto, resume_queue, '_')).
 
@@ -142,3 +154,11 @@ job_id_must_be_a_positive_integer() ->
     ],
     ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
     ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
+
+unverified_request_never_reaches_shigoto() ->
+    Bare = #{bindings => #{~"queue" => ~"default", ~"id" => ~"42"}, qs => ~"", headers => #{}},
+    [
+        ?assertEqual({Action, {status, 403}}, {Action, ?M:Action(Bare)})
+     || Action <- [pause_queue, resume_queue, retry, cancel, redrive, redrive_all]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).

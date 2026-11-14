@@ -184,17 +184,18 @@ dlq_truncates_long_error_test() ->
     ?assertNot(has(B, binary:copy(~"x", 200))).
 
 page_shell_wraps_region_test() ->
-    B = render(shigoto_board_html:page(~"queues", ~"/shigoto/sse/queues", ~"<p>x</p>")),
+    B = render(shigoto_board_html:page(~"queues", ~"/shigoto/sse/queues", ~"<p>x</p>", ~"tok")),
     ?assert(has(B, ~"<!DOCTYPE html>")),
     ?assert(has(B, ~"datastar.js")),
     ?assert(has(B, ~"data-board-stream=\"/shigoto/sse/queues\"")),
     ?assert(has(B, ~"data-init=\"@get(el.dataset.boardStream)\"")),
     ?assert(has(B, ~"id=\"page\"")),
+    ?assert(has(B, ~"<body data-board-csrf=\"tok\">")),
     %% active nav item marked
     ?assert(has(B, ~"class=\"active\"")).
 
 static_page_has_no_stream_test() ->
-    B = render(shigoto_board_html:page(~"cron", none, ~"<p>x</p>")),
+    B = render(shigoto_board_html:page(~"cron", none, ~"<p>x</p>", ~"tok")),
     ?assertNot(has(B, ~"data-init")).
 
 html_is_escaped_test() ->

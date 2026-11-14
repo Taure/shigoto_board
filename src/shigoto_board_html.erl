@@ -5,7 +5,7 @@ Server-rendered HTML for the Shigoto board (iolist builders, Datastar-driven).
 The `*_html/N` functions each render the *inner* of the `#page` live region;
 `shigoto_board_page_controller` uses them for the first paint and
 `shigoto_board_sse` re-emits the same inner every refresh tick, so first paint
-and live patches always agree. `page/3` wraps a region in the full shell.
+and live patches always agree. `page/4` wraps a region in the full shell.
 
 Filters are a plain GET form and pagination is plain links. Only mutations
 (pause/resume/retry/cancel/redrive), row-expand and the stream use Datastar
@@ -31,7 +31,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 """.
 
 -export([
-    page/3,
+    page/4,
     csp_headers/0,
     overview_html/4,
     queues_html/1,
@@ -47,7 +47,9 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -define(PAGE_SIZE, 25).
 
 -define(OPEN_STREAM, ~"@get(el.dataset.boardStream)").
--define(POST_ACTION, ~"@post(el.dataset.boardAction)").
+-define(POST_ACTION,
+    ~"@post(el.dataset.boardAction, {headers: {'x-csrf-token': document.body.dataset.boardCsrf}})"
+).
 
 -define(NAV, [
     {~"", ~"Overview"},
@@ -64,9 +66,13 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 %% shell
 %% ---------------------------------------------------------------------------
 
--doc "Full page shell around a live region. StreamPath opens the SSE stream.".
--spec page(binary(), binary() | none, iodata()) -> iodata().
-page(Active, StreamPath, Inner) ->
+-doc """
+Full page shell around a live region. StreamPath opens the SSE stream;
+CsrfToken (from `shigoto_board_csrf:token/1`) is what the action buttons send
+back in the `x-csrf-token` header.
+""".
+-spec page(binary(), binary() | none, iodata(), binary()) -> iodata().
+page(Active, StreamPath, Inner, CsrfToken) ->
     P = shigoto_board:prefix(),
     [
         ~"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">",
@@ -78,7 +84,9 @@ page(Active, StreamPath, Inner) ->
         ~"/assets/css/shigoto_board.css\">",
         ~"<script type=\"module\" src=\"",
         esc(P),
-        ~"/assets/js/datastar.js\"></script></head><body>",
+        ~"/assets/js/datastar.js\"></script></head><body data-board-csrf=\"",
+        esc(CsrfToken),
+        ~"\">",
         nav(P, Active),
         ~"<main class=\"main\">",
         stage(StreamPath, Inner),

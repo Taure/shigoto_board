@@ -10,26 +10,55 @@ the change immediately; other open clients converge on the next SSE poll. The
 job actions carry the current filter/page as query params so the repaint shows
 the same slice the user was looking at.
 
-Nothing from the request is trusted: a queue name must be one of the queues
-Shigoto is configured to run and a job id must be a positive integer, or the
-request is answered without touching Shigoto.
+Nothing from the request is trusted. Every action first passes
+`shigoto_board_csrf:verify/1` (403 otherwise); then a queue name must be one of
+the queues Shigoto is configured to run and a job id must be a positive
+integer, or the request is answered without touching Shigoto.
 """.
+
+-include_lib("kernel/include/logger.hrl").
 
 -export([pause_queue/1, resume_queue/1, retry/1, cancel/1, redrive/1, redrive_all/1]).
 
 pause_queue(Req) ->
-    queue_action(Req, fun shigoto:pause_queue/1).
+    verified(Req, fun() -> queue_action(Req, fun shigoto:pause_queue/1) end).
 
 resume_queue(Req) ->
-    queue_action(Req, fun shigoto:resume_queue/1).
+    verified(Req, fun() -> queue_action(Req, fun shigoto:resume_queue/1) end).
 
 retry(Req) ->
-    job_action(Req, fun shigoto:retry/2).
+    verified(Req, fun() -> job_action(Req, fun shigoto:retry/2) end).
 
 cancel(Req) ->
-    job_action(Req, fun shigoto:cancel/2).
+    verified(Req, fun() -> job_action(Req, fun shigoto:cancel/2) end).
 
 redrive(Req) ->
+    verified(Req, fun() -> redrive_job(Req) end).
+
+redrive_all(Req) ->
+    verified(Req, fun() ->
+        _ = shigoto:retry_by(shigoto_config:pool(), #{state => ~"discarded"}),
+        oneshot(shigoto_board_page_controller:page_inner(dlq, undefined))
+    end).
+
+%% ---------------------------------------------------------------------------
+%% internal
+%% ---------------------------------------------------------------------------
+
+verified(Req, Action) ->
+    case shigoto_board_csrf:verify(Req) of
+        ok ->
+            Action();
+        {error, Reason} ->
+            ?LOG_NOTICE(#{
+                msg => ~"shigoto_board_csrf_rejected",
+                reason => Reason,
+                path => maps:get(path, Req, undefined)
+            }),
+            {status, 403}
+    end.
+
+redrive_job(Req) ->
     case job_id(Req) of
         {ok, Id} ->
             _ = shigoto:retry(shigoto_config:pool(), Id),
@@ -37,14 +66,6 @@ redrive(Req) ->
         error ->
             {status, 400}
     end.
-
-redrive_all(_Req) ->
-    _ = shigoto:retry_by(shigoto_config:pool(), #{state => ~"discarded"}),
-    oneshot(shigoto_board_page_controller:page_inner(dlq, undefined)).
-
-%% ---------------------------------------------------------------------------
-%% internal
-%% ---------------------------------------------------------------------------
 
 queue_action(Req, Fun) ->
     case queue(Req) of
