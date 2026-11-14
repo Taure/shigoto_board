@@ -78,9 +78,10 @@ A complete callback using HTTP basic auth:
 -export([operators_only/1]).
 
 operators_only(Req) ->
-    {ok, {User, Password}} = application:get_env(my_app, board_login),
-    case cowboy_req:header(~"authorization", Req) of
-        <<"Basic ", Given/binary>> ->
+    case {application:get_env(my_app, board_login), cowboy_req:header(~"authorization", Req)} of
+        {{ok, {User, Password}}, <<"Basic ", Given/binary>>} when
+            is_binary(User), is_binary(Password)
+        ->
             Expected = base64:encode(<<User/binary, ":", Password/binary>>),
             same(Given, Expected) orelse challenge();
         _ ->
