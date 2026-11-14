@@ -4,7 +4,15 @@
 Configuration of the board, read from the `shigoto_board` application env.
 """.
 
--export([prefix/0, refresh_ms/0, auth/0, trusted_origins/0, queue_names/0]).
+-export([
+    prefix/0,
+    refresh_ms/0,
+    max_streams/0,
+    stream_lifetime_ms/0,
+    auth/0,
+    trusted_origins/0,
+    queue_names/0
+]).
 
 -type auth() :: none | {module(), atom()}.
 -type auth_error() ::
@@ -23,6 +31,22 @@ refresh_ms() ->
     case application:get_env(shigoto_board, refresh_ms, 2000) of
         N when is_integer(N), N > 0 -> N;
         _ -> 2000
+    end.
+
+-doc "How many live streams may be open at once. Default 50.".
+-spec max_streams() -> non_neg_integer().
+max_streams() ->
+    case application:get_env(shigoto_board, max_streams, 50) of
+        N when is_integer(N), N >= 0 -> N;
+        _ -> 50
+    end.
+
+-doc "How long one live stream may stay open before the browser must reconnect. Default 5 minutes.".
+-spec stream_lifetime_ms() -> pos_integer().
+stream_lifetime_ms() ->
+    case application:get_env(shigoto_board, stream_lifetime_ms, 300000) of
+        N when is_integer(N), N > 0 -> N;
+        _ -> 300000
     end.
 
 -doc """

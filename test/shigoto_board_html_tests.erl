@@ -188,7 +188,12 @@ page_shell_wraps_region_test() ->
     ?assert(has(B, ~"<!DOCTYPE html>")),
     ?assert(has(B, ~"datastar.js")),
     ?assert(has(B, ~"data-board-stream=\"/shigoto/sse/queues\"")),
-    ?assert(has(B, ~"data-init=\"@get(el.dataset.boardStream)\"")),
+    ?assert(
+        has(
+            B,
+            ~"data-init=\"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})\""
+        )
+    ),
     ?assert(has(B, ~"id=\"page\"")),
     ?assert(has(B, ~"<body data-board-csrf=\"tok\">")),
     %% active nav item marked

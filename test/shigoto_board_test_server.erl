@@ -26,6 +26,8 @@ start(BoardEnv) ->
     State = #{port => Port, env => [Key || {Key, _} <- BoardEnv], level => Level},
     case application:ensure_all_started(nova) of
         {ok, _} ->
+            {ok, Sup} = shigoto_board_sup:start_link(),
+            true = unlink(Sup),
             ok = shigoto_board_sse:register(),
             State;
         {error, Reason} ->
@@ -35,6 +37,7 @@ start(BoardEnv) ->
 
 -spec stop(map()) -> ok.
 stop(#{env := Keys, level := Level}) ->
+    stop_board_supervisor(),
     _ = application:stop(nova),
     _ = application:stop(cowboy),
     _ = application:stop(ranch),
@@ -102,6 +105,19 @@ read_until_closed(Socket, Acc) ->
     case gen_tcp:recv(Socket, 0, 5000) of
         {ok, Data} -> read_until_closed(Socket, <<Acc/binary, Data/binary>>);
         {error, _} -> Acc
+    end.
+
+stop_board_supervisor() ->
+    case whereis(shigoto_board_sup) of
+        undefined ->
+            ok;
+        Sup ->
+            Monitor = erlang:monitor(process, Sup),
+            exit(Sup, shutdown),
+            receive
+                {'DOWN', Monitor, process, Sup, _Reason} -> ok
+            after 5000 -> error(board_supervisor_did_not_stop)
+            end
     end.
 
 header_lines(Headers) ->

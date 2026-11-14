@@ -8,7 +8,7 @@
 %% All pages, the per-page SSE streams, the queue/job actions and the static
 %% assets run on the host's Nova listener under the configured prefix. The
 %% /sse/:page route returns {stream, ...}, held open by shigoto_board_sse
-%% (see that module + novaframework/nova#387). Assets are literal routes, not
+%% and fed by shigoto_board_poller (see those modules + novaframework/nova#387). Assets are literal routes, not
 %% a wildcard directory: no request data is ever joined onto a path.
 routes(_Env) ->
     [

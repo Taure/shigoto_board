@@ -1,24 +1,38 @@
 -module(shigoto_board_sse).
 -moduledoc """
-The board's live transport: one long-lived SSE stream per open page.
+The board's live transport: one SSE stream per open page.
 
-`stream/1` is a normal Nova controller returning `{stream, Code, Headers,
+`stream/1` is a normal Nova controller. It answers 404 for a page that has no
+live region and 503 when `max_streams` streams are already open; otherwise it
+subscribes to `m:shigoto_board_poller` and returns `{stream, Code, Headers,
 Source}`. That tuple is picked up by a return-handler we register
 (`handle_stream/3`), which `stream_reply`s the SSE headers and then **holds the
-connection**, repainting the `#page` region every `refresh_ms` and never
-returning - so Nova's buffered `render_response` (which would reply again and
-crash) never runs. On client disconnect the next `stream_body` fails and the
-request process exits. See novaframework/nova#387.
+connection**, forwarding the frames the poller sends. It never returns, so
+Nova's buffered `render_response` (which would reply again and crash) never
+runs. See novaframework/nova#387.
 
-Per-connection state (the jobs filter/page) rides as query params on the stream
-URL, so each viewer polls exactly the slice they are looking at. Both the first
-paint and these live frames call `shigoto_board_page_controller:page_inner/2`,
-so they always agree.
+The stream does no rendering of its own. Per-connection state (the jobs
+filter/page) rides as query params on the stream URL and becomes the view it
+subscribes to, so viewers of the same slice share one render.
+
+A stream ends after `stream_lifetime_ms`, whatever the client does. The page
+opens it with Datastar's `retry: 'always'`, so the browser reconnects and the
+host's auth callback runs again: a revoked session loses its live view within
+one lifetime. A stream whose client reads too slowly only ever holds the most
+recent frame.
 """.
 
 -export([register/0, stream/1, handle_stream/3]).
 
--define(SELECTOR, ~"#page").
+-define(PAGES, #{
+    ~"overview" => overview,
+    ~"queues" => queues,
+    ~"workers" => workers,
+    ~"jobs" => jobs,
+    ~"batches" => batches,
+    ~"failures" => failures,
+    ~"dlq" => dlq
+}).
 
 -spec register() -> ok | {error, atom()}.
 register() ->
@@ -26,46 +40,64 @@ register() ->
 
 %% Nova controller: GET <prefix>/sse/:page
 stream(Req) ->
-    Page = maps:get(~"page", maps:get(bindings, Req, #{}), ~"overview"),
-    Qs = cowboy_req:parse_qs(Req),
-    {stream, 200, headers(), {Page, Qs}}.
+    Name = maps:get(~"page", maps:get(bindings, Req, #{}), undefined),
+    case ?PAGES of
+        #{Name := Page} -> subscribe({Page, filters(Page, Req)});
+        _ -> {status, 404}
+    end.
 
-handle_stream({stream, Code, Headers, {Page, Qs}}, _Callback, Req0) ->
+subscribe(View) ->
+    case shigoto_board_poller:subscribe(View) of
+        {ok, Poller} ->
+            {stream, 200, headers(), Poller};
+        {error, _} ->
+            {status, 503, #{~"retry-after" => ~"5"}}
+    end.
+
+handle_stream({stream, Code, Headers, Poller}, _Callback, Req0) ->
+    Deadline = erlang:monotonic_time(millisecond) + shigoto_board:stream_lifetime_ms(),
+    Monitor = erlang:monitor(process, Poller),
     Req = cowboy_req:stream_reply(Code, Headers, Req0),
-    loop_poll(page_atom(Page), page_opt(Page, Qs), Req).
+    hold(Req, Monitor, Deadline).
 
-loop_poll(Page, Opt, Req) ->
+-spec hold(cowboy_req:req(), reference(), integer()) -> no_return().
+hold(Req, Monitor, Deadline) ->
+    case Deadline - erlang:monotonic_time(millisecond) of
+        Left when Left > 0 ->
+            receive
+                {shigoto_board_frame, Frame} ->
+                    ok = cowboy_req:stream_body(latest(Frame), nofin, Req),
+                    hold(Req, Monitor, Deadline);
+                {'DOWN', Monitor, process, _Pid, _Reason} ->
+                    finish(Req);
+                _Other ->
+                    hold(Req, Monitor, Deadline)
+            after Left ->
+                finish(Req)
+            end;
+        _ ->
+            finish(Req)
+    end.
+
+%% Frames that queued up behind a slow client are superseded by the newest.
+latest(Frame) ->
     receive
-        _ -> loop_poll(Page, Opt, Req)
-    after refresh() ->
-        case send(Req, frame(Page, Opt)) of
-            ok -> loop_poll(Page, Opt, Req);
-            stop -> ok
-        end
+        {shigoto_board_frame, Newer} -> latest(Newer)
+    after 0 ->
+        Frame
     end.
 
-frame(Page, Opt) ->
-    Inner = shigoto_board_page_controller:page_inner(Page, Opt),
-    datastar:patch_elements(Inner, #{selector => ?SELECTOR, mode => inner}).
+%% Ends the response and the request process. Returning to Nova instead would
+%% make it reply a second time.
+-spec finish(cowboy_req:req()) -> no_return().
+finish(Req) ->
+    ok = cowboy_req:stream_body(<<>>, fin, Req),
+    exit(normal).
 
-page_atom(Page) ->
-    shigoto_board_page_controller:page_atom(Page).
-
-page_opt(~"jobs", Qs) ->
-    shigoto_board_page_controller:filters_from_qs(Qs);
-page_opt(_Page, _Qs) ->
+filters(jobs, Req) ->
+    shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req));
+filters(_Page, _Req) ->
     undefined.
-
-send(Req, Frame) ->
-    try
-        ok = cowboy_req:stream_body(Frame, nofin, Req),
-        ok
-    catch
-        _:_ -> stop
-    end.
 
 headers() ->
     maps:from_list(datastar:sse_headers()).
-
-refresh() ->
-    shigoto_board:refresh_ms().

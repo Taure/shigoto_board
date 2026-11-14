@@ -2,18 +2,22 @@
 -moduledoc """
 Application entry point.
 
-Registers the `{stream, ...}` Datastar SSE return-handler with Nova so the
-per-page live regions can hold a connection open and repaint. The dashboard
-carries no state of its own - each SSE connection polls Shigoto directly - so
-there is no supervision tree to start.
+Starts the supervisor that owns `m:shigoto_board_poller` and registers the
+`{stream, ...}` Datastar SSE return-handler with Nova so the per-page live
+regions can hold a connection open.
 """.
 -behaviour(application).
 
 -export([start/2, stop/1]).
 
 start(_StartType, _StartArgs) ->
-    ok = shigoto_board_sse:register(),
-    {ok, self()}.
+    case shigoto_board_sup:start_link() of
+        {ok, Pid} ->
+            ok = shigoto_board_sse:register(),
+            {ok, Pid};
+        Other ->
+            Other
+    end.
 
 stop(_State) ->
     ok.

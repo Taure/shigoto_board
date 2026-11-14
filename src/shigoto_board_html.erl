@@ -46,7 +46,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 
 -define(PAGE_SIZE, 25).
 
--define(OPEN_STREAM, ~"@get(el.dataset.boardStream)").
+-define(OPEN_STREAM, ~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})").
 -define(POST_ACTION,
     ~"@post(el.dataset.boardAction, {headers: {'x-csrf-token': document.body.dataset.boardCsrf}})"
 ).

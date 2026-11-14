@@ -225,7 +225,7 @@ check_attribute(Tag, {Name, Value}) ->
     check_value(Tag, Name, Value).
 
 check_value(_Tag, ~"data-init", Value) ->
-    ?assertEqual(~"@get(el.dataset.boardStream)", Value);
+    ?assertEqual(~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})", Value);
 check_value(~"button", ~"data-on:click", Value) ->
     ?assertEqual(?POST_ACTION, Value);
 check_value(~"tr", ~"data-on:click", Value) ->
