@@ -145,9 +145,8 @@ jobs_empty_state_test() ->
 
 batches_render_progress_test() ->
     B = render(shigoto_board_html:batches_html(batches())),
-    ?assert(has(B, ~"bar-fill")),
     %% (4 + 1) / 10 = 50%
-    ?assert(has(B, ~"width:50%")),
+    ?assert(has(B, ~"<progress class=\"bar\" max=\"100\" value=\"50\"></progress>")),
     ?assert(has(B, ~"my_cb")).
 
 cron_render_test() ->

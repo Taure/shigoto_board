@@ -40,7 +40,8 @@ be the board's own constants.
     ~"select",
     ~"option",
     ~"input",
-    ~"pre"
+    ~"pre",
+    ~"progress"
 ]).
 
 -define(ATTRIBUTES, [
@@ -56,7 +57,7 @@ be the board's own constants.
     ~"class",
     ~"id",
     ~"colspan",
-    ~"style",
+    ~"max",
     ~"method",
     ~"action",
     ~"value",
@@ -267,8 +268,8 @@ check_value(_Tag, Name, Value) when
                 {capture, none}
             ])}
     );
-check_value(_Tag, ~"style", Value) ->
-    ?assertEqual(match, re:run(Value, ~"^width:[0-9]{1,3}%$", [{capture, none}]));
+check_value(~"progress", Name, Value) when Name =:= ~"value"; Name =:= ~"max" ->
+    ?assertEqual(match, re:run(Value, ~"^(100|[0-9]{1,2})$", [{capture, none}]));
 check_value(_Tag, _Name, _Value) ->
     ok.
 
@@ -364,6 +365,22 @@ uri_encode_is_total_test() ->
     ?assertEqual(~"a%2Fb%20c%3F%27%22%3C%3E%25", ?HTML:uri_encode(~"a/b c?'\"<>%")),
     ?assertEqual(~"%FF%FE%00", ?HTML:uri_encode(<<255, 254, 0>>)),
     ?assertEqual(~"%C3%A5", ?HTML:uri_encode(~"å")).
+
+nothing_is_styled_inline_test() ->
+    #{~"content-security-policy" := Policy} = ?HTML:csp_headers(),
+    ?assertNotEqual(nomatch, binary:match(Policy, ~"style-src 'self';")),
+    Batches = [
+        #{id => Id, total_jobs => 8, completed_jobs => Done, discarded_jobs => 1}
+     || {Id, Done} <- [{1, 0}, {2, 3}, {3, 7}, {4, 700}]
+    ],
+    Html = iolist_to_binary(?HTML:batches_html(Batches)),
+    ?assertEqual(nomatch, binary:match(Html, ~"style")),
+    {match, Values} = re:run(
+        Html, ~"<progress class=\"bar\" max=\"100\" value=\"([0-9]+)\"></progress>", [
+            global, {capture, [1], binary}
+        ]
+    ),
+    ?assertEqual([[~"12"], [~"50"], [~"100"], [~"100"]], Values).
 
 policy_test() ->
     #{~"content-security-policy" := Policy} = Headers = ?HTML:csp_headers(),

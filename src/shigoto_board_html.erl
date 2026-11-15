@@ -214,6 +214,10 @@ blocked, as are scripts Datastar is told to execute by a response. Because of
 `'unsafe-eval'`, markup injection would still be script execution through a
 `data-*` attribute, which is why the escaping rules in the moduledoc are the
 real defence and the policy only the backstop.
+
+`style-src` is `'self'` only: the markup holds no `style` attribute and no
+`<style>` element. `img-src 'self'` is there for the host's favicon; the board
+has no images of its own.
 """.
 -spec csp_headers() -> map().
 csp_headers() ->
@@ -436,11 +440,13 @@ batch_row(B) ->
         {~"text-right", text(Total)}
     ]).
 
+%% An element, not a styled width: the policy has no `'unsafe-inline'` for
+%% styles, so a `style` attribute would be dropped by the browser.
 progress_bar(Pct) ->
     [
-        ~"<div class=\"bar\"><div class=\"bar-fill bar-fill-green\" style=\"width:",
+        ~"<progress class=\"bar\" max=\"100\" value=\"",
         integer_to_binary(percent(Pct)),
-        ~"%\"></div></div>"
+        ~"\"></progress>"
     ].
 
 -spec percent(integer()) -> 0..100.

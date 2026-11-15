@@ -258,8 +258,11 @@ Pages are sent with `Content-Security-Policy: default-src 'none'` plus
 same-origin script, style, image, connect and form sources, `frame-ancestors
 'none'`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 `script-src` includes `'unsafe-eval'` because Datastar compiles its attribute
-expressions at runtime; inline scripts stay blocked. The stylesheet and
-`datastar.js` are served from the board's own routes, never from a CDN.
+expressions at runtime; inline scripts and inline styles stay blocked. With
+`'unsafe-eval'` the policy does not stop script that reaches a Datastar
+attribute, so it is a backstop: the defence is that every value is escaped and
+none is ever part of an expression. The stylesheet and `datastar.js` are served
+from the board's own routes, never from a CDN.
 
 ## Pages
 
