@@ -145,5 +145,6 @@ filters(jobs, Req) ->
 filters(_Page, _Req) ->
     {ok, undefined}.
 
+%% A frame is job data: nothing between the board and the browser keeps it.
 headers() ->
-    maps:from_list(datastar:sse_headers()).
+    (maps:from_list(datastar:sse_headers()))#{~"cache-control" => ~"no-store"}.

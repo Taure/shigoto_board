@@ -43,6 +43,8 @@ stream_patches(Server) ->
     ok = gen_tcp:close(Socket),
     ?assertMatch(<<"HTTP/1.1 200", _/binary>>, Bytes),
     ?assertNotEqual(nomatch, binary:match(Bytes, ~"text/event-stream")),
+    ?assertNotEqual(nomatch, binary:match(Bytes, ~"\r\ncache-control: no-store\r\n")),
+    ?assertEqual(nomatch, binary:match(Bytes, ~"no-cache")),
     ?assertNotEqual(nomatch, binary:match(Bytes, ~"datastar-patch-elements")),
     ?assertNotEqual(nomatch, binary:match(Bytes, ~"selector #page")).
 
@@ -68,6 +70,10 @@ failing_action(Server) ->
     meck:expect(shigoto, cancel, 2, ok),
     ?assertEqual(200, ?SERVER:status(Retried)),
     ?assertEqual(200, ?SERVER:status(Cancelled)),
+    [
+        ?assertEqual(~"no-store", ?SERVER:header(~"cache-control", Answer))
+     || Answer <- [Retried, Cancelled, ?SERVER:request(Server, get_request(~"/shigoto/jobs"))]
+    ],
     ?assertNotEqual(
         nomatch,
         binary:match(

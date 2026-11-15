@@ -445,4 +445,5 @@ oneshot(Notice) ->
     respond(datastar:patch_elements(shigoto_board_html:notice_html(Notice))).
 
 respond(Frames) ->
-    {status, 200, maps:from_list(datastar:sse_headers()), iolist_to_binary(Frames)}.
+    Headers = (maps:from_list(datastar:sse_headers()))#{~"cache-control" => ~"no-store"},
+    {status, 200, Headers, iolist_to_binary(Frames)}.
