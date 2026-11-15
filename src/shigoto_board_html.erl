@@ -848,9 +848,7 @@ put_back_count(1) -> ~", put back 1 time";
 put_back_count(N) -> [~", put back ", integer_to_binary(N), ~" times"].
 
 error_entry(ErrMap) when is_map(ErrMap) ->
-    Msg = shigoto_board_text:cut(
-        fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))), ?ERROR_BYTES
-    ),
+    Msg = fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))),
     case put_back(ErrMap) of
         none ->
             Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),

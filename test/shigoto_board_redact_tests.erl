@@ -8,6 +8,8 @@ redact_test_() ->
     {foreach, fun() -> application:set_env(shigoto_board, prefix, ~"/shigoto") end, fun cleanup/1, [
             fun default_keys_are_masked_at_any_depth/0,
             fun the_default_names/0,
+            fun a_short_name_matches_a_whole_word/0,
+            fun a_name_in_text_is_matched_as_a_key_is/0,
             fun tags_are_scanned_like_text/0,
             fun tags_are_hidden_where_everything_is/0,
             fun a_hook_decides_about_tags/0,
@@ -83,9 +85,12 @@ the_default_names() ->
         ~"ssn",
         ~"SSN",
         ~"iban",
-        ~"customerIban"
+        ~"customerIban",
+        ~"pin",
+        ~"pass",
+        ~"apikey"
     ],
-    Kept = [~"email", ~"card", ~"discarded", ~"pin", ~"shipping", ~"pass", ~"bypass", ~"name"],
+    Kept = [~"email", ~"card", ~"discarded", ~"shipping", ~"bypass", ~"name"],
     Args = #{Key => ?SECRET || Key <- Masked ++ Kept},
     ?assertEqual(
         maps:merge(
@@ -104,6 +109,129 @@ the_default_names() ->
         ]
     }),
     ?assertEqual(~"otp=[redacted] jwt: [redacted] email=ada@example.com", Text).
+
+%% The table of `m:shigoto_board_redact`, and what else the rule says.
+a_short_name_matches_a_whole_word() ->
+    Shown = [
+        ~"className",
+        ~"processName",
+        ~"keyword",
+        ~"monkey",
+        ~"turkey",
+        ~"keyboard",
+        ~"footprint",
+        ~"bypass",
+        ~"compass",
+        ~"shipping",
+        ~"spinner",
+        ~"hotspot",
+        ~"assn"
+    ],
+    Masked = [
+        ~"ssn",
+        ~"SSN",
+        ~"user_ssn",
+        ~"userSsn",
+        ~"USER-SSN",
+        ~"pwd",
+        ~"db_pwd",
+        ~"otp",
+        ~"otp2",
+        ~"cvv",
+        ~"iban",
+        ~"customerIban",
+        ~"key",
+        ~"api_key",
+        ~"apiKey",
+        ~"APIKey",
+        ~"x-api-key",
+        ~"unique_key",
+        ~"signing.key",
+        ~"api_keys",
+        ~"pin",
+        ~"cardPin",
+        ~"pins",
+        ~"pass",
+        ~"db pass",
+        ~"jwt",
+        ~"apikey",
+        ~"accessToken",
+        ~"clientsecret",
+        ~"password_hash",
+        ~"max_tokens",
+        ~"sessions_count"
+    ],
+    Args = #{Key => ?SECRET || Key <- Shown ++ Masked},
+    Expected = maps:merge(
+        #{Key => ?SECRET || Key <- Shown}, #{Key => ~"[redacted]" || Key <- Masked}
+    ),
+    ?assertEqual(Expected, maps:get(args, ?M:job(#{args => Args}))),
+    ?assertEqual(Expected, json:decode(maps:get(meta, ?M:job(#{meta => json(Args)})))),
+    ?assertEqual(
+        #{ssn => ~"[redacted]", 'apiKey' => ~"[redacted]", 'className' => ?SECRET},
+        maps:get(
+            args, ?M:job(#{args => #{ssn => ?SECRET, 'apiKey' => ?SECRET, 'className' => ?SECRET}})
+        )
+    ),
+    application:set_env(shigoto_board, redact, [~"id", ~"ref_no", ~"a1"]),
+    ?assertEqual(
+        #{
+            ~"id" => ~"[redacted]",
+            ~"user_id" => ~"[redacted]",
+            ~"ids" => ~"[redacted]",
+            ~"video" => ?SECRET,
+            ~"idle" => ?SECRET,
+            ~"pref_note" => ~"[redacted]",
+            ~"xref_no" => ~"[redacted]",
+            ~"ba1b" => ~"[redacted]"
+        },
+        maps:get(
+            args,
+            ?M:job(#{
+                args =>
+                    #{
+                        Key => ?SECRET
+                     || Key <- [
+                            ~"id",
+                            ~"user_id",
+                            ~"ids",
+                            ~"video",
+                            ~"idle",
+                            ~"pref_note",
+                            ~"xref_no",
+                            ~"ba1b"
+                        ]
+                    }
+            })
+        )
+    ).
+
+a_name_in_text_is_matched_as_a_key_is() ->
+    S = ?SECRET,
+    Cases = [
+        {~"turkey=5 hockey: 3 keyboard=us monkey => 1", same},
+        {~"className: \"Mailer\", footprint=12", same},
+        {<<"api_key=", S/binary, " next">>, ~"api_key=[redacted] next"},
+        {<<"apiKey => \"", S/binary, "\"">>, ~"apiKey => [redacted]"},
+        {<<"x-api-key: ", S/binary>>, ~"x-api-key: [redacted]"},
+        {<<"user.pin=", S/binary, ", ok">>, ~"user.pin=[redacted], ok"},
+        {<<"PIN = ", S/binary>>, ~"PIN = [redacted]"},
+        {<<"pins: ", S/binary>>, ~"pins: [redacted]"},
+        {<<"spinner=", S/binary>>, same},
+        {<<"max_tokens=", S/binary>>, ~"max_tokens=[redacted]"},
+        {<<"said:\\npin=", S/binary>>, ~"said:\\npin=[redacted]"},
+        {<<"said:\\tkey: ", S/binary>>, ~"said:\\tkey: [redacted]"}
+    ],
+    [
+        ?assertEqual(
+            {In, [#{~"attempt" => ~"?", ~"error" => expected(In, Out)}]},
+            {In, maps:get(errors, ?M:job(#{errors => [In]}))}
+        )
+     || {In, Out} <- Cases
+    ].
+
+expected(In, same) -> In;
+expected(_In, Out) -> Out.
 
 tags_are_scanned_like_text() ->
     Tags = [
@@ -455,7 +583,59 @@ error_text_test_() ->
             ~"exit:{timeout,{gen_server,call,[db,get]}}"
         },
         {~"", ~""},
-        {<<"password=", 255, 254, " rest">>, ~"password=[redacted] rest"}
+        {<<"password=", 255, 254, " rest">>, ~"password=[redacted] rest"},
+        {
+            <<"{\\\"password\\\":\\\"correct horse ", S/binary, "\\\"}">>,
+            ~"{\\\"password\\\":[redacted]}"
+        },
+        {
+            <<"{\\\"password\\\":\\\"a\\\\\\\"b ", S/binary, "\\\",\\\"n\\\":1}">>,
+            ~"{\\\"password\\\":[redacted],\\\"n\\\":1}"
+        },
+        {
+            <<"{\\\"token\\\":\\\"ends in a backslash\\\\\\\\\\\",\\\"n\\\":\\\"", S/binary,
+                "\\\"}">>,
+            <<"{\\\"token\\\":[redacted],\\\"n\\\":\\\"", S/binary, "\\\"}">>
+        },
+        {
+            <<"{\\\\\\\"password\\\\\\\":\\\\\\\"printed twice ", S/binary, "\\\\\\\"}">>,
+            ~"{\\\\\\\"password\\\\\\\":[redacted]}"
+        },
+        {
+            <<"[{<<\\\"token\\\">>,<<\\\"two words ", S/binary, "\\\">>}]">>,
+            ~"[{<<\\\"token\\\">>,[redacted]}]"
+        },
+        {
+            <<"connect failed for postgres://app:", S/binary, "@db.internal/prod">>,
+            ~"connect failed for postgres://app:[redacted]@db.internal/prod"
+        },
+        {
+            <<"GET https://u:", S/binary, "@host.example/x?y=1 failed">>,
+            ~"GET https://u:[redacted]@host.example/x?y=1 failed"
+        },
+        {
+            <<"clone of https://", S/binary, "@git.example/o/r failed">>,
+            ~"clone of https://[redacted]@git.example/o/r failed"
+        },
+        {
+            <<"redis://:", S/binary, "@cache:6379/0">>,
+            ~"redis://:[redacted]@cache:6379/0"
+        },
+        {
+            <<"amqp://app:p@", S/binary, "@mq:5672">>,
+            ~"amqp://app:[redacted]@mq:5672"
+        },
+        {
+            <<"{dsn,\"postgres://app:", S/binary, "@db/prod\"}">>,
+            ~"{dsn,\"postgres://app:[redacted]@db/prod\"}"
+        },
+        {
+            ~"see https://example.com:8443/path and mail ada@example.com",
+            ~"see https://example.com:8443/path and mail ada@example.com"
+        },
+        {~"http://localhost:4000/a?b=c", ~"http://localhost:4000/a?b=c"},
+        {~"postgres://app:@db/prod", ~"postgres://app:@db/prod"},
+        {~"ends with ://", ~"ends with ://"}
     ],
     [
         {binary_to_list(iolist_to_binary(io_lib:format(~"~0p", [In]))), fun() ->
@@ -635,11 +815,15 @@ a_long_value_is_cut_test_() ->
         fun a_cut_never_splits_a_character/0,
         fun a_long_key_is_cut/0,
         fun a_cut_applies_whatever_decided_what_is_shown/0,
-        fun a_page_shows_a_bounded_document/0
+        fun a_page_shows_a_bounded_document/0,
+        fun a_document_too_large_to_read_is_not_shown/0,
+        fun a_value_is_cut_before_it_is_masked/0,
+        fun a_secret_the_cut_falls_inside_of_is_masked_whole/0,
+        {timeout, 120, fun a_very_large_value_costs_what_the_shown_part_costs/0}
     ]}.
 
 a_long_string_is_cut_with_a_marker() ->
-    Long = binary:copy(~"0123456789abcdef", 28 * 1024),
+    Long = binary:copy(~"0123456789abcdef", 4096),
     #{args := #{~"blob" := Shown, ~"n" := 1}, meta := Meta} =
         ?M:job(#{
             args => #{~"blob" => Long, ~"n" => 1},
@@ -678,7 +862,7 @@ a_cut_applies_whatever_decided_what_is_shown() ->
     ].
 
 a_page_shows_a_bounded_document() ->
-    Args = #{integer_to_binary(N) => binary:copy(~"v", 2000) || N <- lists:seq(1, 400)},
+    Args = #{integer_to_binary(N) => binary:copy(~"v", 2000) || N <- lists:seq(1, 100)},
     Job = #{
         id => 7,
         worker => ~"w",
@@ -692,3 +876,139 @@ a_page_shows_a_bounded_document() ->
     ?assert(byte_size(Html) < 100000, byte_size(Html)),
     ?assertEqual(4, length(binary:matches(Html, ~" bytes, cut]"))),
     ?assertEqual(2, length(binary:matches(Html, ~" ... [100000 bytes, cut]"))).
+
+a_document_too_large_to_read_is_not_shown() ->
+    Large = json(#{~"blob" => binary:copy(~"v", 300000), ~"password" => ?SECRET}),
+    Marker = <<"[", (integer_to_binary(byte_size(Large)))/binary, " bytes, not shown]">>,
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            ?assertMatch(
+                {Setting, #{args := Marker, meta := Marker, tags := [Marker]}},
+                {Setting, ?M:job(#{args => Large, meta => Large, tags => Large})}
+            ),
+            #{args := Decoded} = ?M:job(#{args => json:decode(Large)}),
+            ?assertMatch({Setting, <<"[", _/binary>>}, {Setting, Decoded}),
+            ?assertNotEqual(nomatch, binary:match(Decoded, ~" bytes, not shown]"))
+        end
+     || Setting <- [[], [~"password"], {shigoto_board_test_redact, as_is}]
+    ],
+    application:unset_env(shigoto_board, redact),
+    ?assertEqual(
+        [#{~"attempt" => ~"?", ~"error" => Marker}],
+        maps:get(errors, ?M:job(#{errors => Large}))
+    ),
+    Small = json(#{~"blob" => binary:copy(~"v", 200000)}),
+    ?assertMatch(#{~"blob" := _}, json:decode(maps:get(args, ?M:job(#{args => Small})))).
+
+a_value_is_cut_before_it_is_masked() ->
+    Long = <<(binary:copy(~"x", 3000))/binary, " password=", ?SECRET/binary>>,
+    Cut = <<
+        (binary:copy(~"x", 2048))/binary,
+        " ... [",
+        (integer_to_binary(byte_size(Long)))/binary,
+        " bytes, cut]"
+    >>,
+    #{args := Args, errors := [#{~"error" := Error}, #{~"error" := Printed}]} =
+        ?M:job(#{args => #{~"note" => Long}, errors => [Long, {failed, Long}]}),
+    ?assertEqual(#{~"note" => Cut}, Args),
+    ?assertEqual(Cut, Error),
+    ?assert(byte_size(Printed) < 2200, byte_size(Printed)),
+    Marked = <<
+        (binary:copy(~"x", 2000))/binary,
+        " password=",
+        ?SECRET/binary,
+        (binary:copy(~" bytes, cut] and ", 40))/binary
+    >>,
+    ?assertEqual(
+        <<
+            (binary:copy(~"x", 2000))/binary,
+            " password=[redacted]",
+            (binary:part(binary:copy(~" bytes, cut] and ", 40), 0, 24))/binary,
+            " ... [",
+            (integer_to_binary(byte_size(Marked)))/binary,
+            " bytes, cut]"
+        >>,
+        maps:get(~"note", maps:get(args, ?M:job(#{args => #{~"note" => Marked}})))
+    ).
+
+%% Every way a secret is told from the text around it, cut at every byte of
+%% the secret.
+a_secret_the_cut_falls_inside_of_is_masked_whole() ->
+    Secret = ~"ZQ7ZQ7ZQ7ZQ7ZQ7ZQ7",
+    Forms = [
+        ~"password=",
+        ~"password: ",
+        ~"\"password\":\"",
+        ~"\\\"password\\\":\\\"",
+        ~"#{token => <<\"",
+        ~"{secret,\"",
+        ~"api_key = '",
+        ~"Authorization: Bearer ",
+        ~"sent basic ",
+        ~"postgres://app:",
+        ~"https://",
+        ~"?pin="
+    ],
+    [
+        ?assertEqual(
+            {Form, Inside, Where, nomatch},
+            {Form, Inside, Where, binary:match(shown_in(Where, Text), ~"ZQ")}
+        )
+     || Form <- Forms,
+        Inside <- lists:seq(0, byte_size(Secret) + 1),
+        {Where, Limit} <- [{args, 2048}, {errors, 2048}, {tags, 256}],
+        Text <- [
+            <<
+                (binary:copy(~"x", Limit - 1 - byte_size(Form) - Inside))/binary,
+                " ",
+                Form/binary,
+                Secret/binary,
+                "@host and more text after it"
+            >>
+        ]
+    ].
+
+-spec shown_in(args | errors | tags, binary()) -> binary().
+shown_in(args, Text) ->
+    case ?M:job(#{args => #{~"note" => Text}}) of
+        #{args := #{~"note" := Shown}} when is_binary(Shown) -> Shown
+    end;
+shown_in(errors, Text) ->
+    case ?M:job(#{errors => [Text]}) of
+        #{errors := [#{~"error" := Shown}]} when is_binary(Shown) -> Shown
+    end;
+shown_in(tags, Text) ->
+    case ?M:job(#{tags => [Text]}) of
+        #{tags := [Shown]} when is_binary(Shown) -> Shown
+    end.
+
+a_very_large_value_costs_what_the_shown_part_costs() ->
+    Shape = ~"key key=\"token\": postgres://a:b ",
+    Job = fun(Bytes) ->
+        Text = binary:copy(Shape, Bytes div byte_size(Shape)),
+        #{
+            id => 1,
+            state => ~"available",
+            args => #{~"note" => Text},
+            meta => <<"{\"note\":\"", (binary:copy(~"key key= ", Bytes div 9))/binary, "\"}">>,
+            tags => [Text],
+            errors => [#{~"attempt" => 1, ~"error" => Text}, Text]
+        }
+    end,
+    {Small, _} = rendered(Job(4096)),
+    {Large, Html} = rendered(Job(10 * 1024 * 1024)),
+    ?assert(Large < 3 * Small + 200_000, #{small => Small, large => Large}),
+    ?assert(byte_size(Html) < 40000, byte_size(Html)),
+    AsText = fun(Bytes) ->
+        Errors = json([#{~"attempt" => 1, ~"error" => binary:copy(~"e", Bytes)}]),
+        #{
+            id => 1,
+            state => ~"available",
+            tags => json([binary:copy(~"t", Bytes)]),
+            errors => Errors
+        }
+    end,
+    {SmallText, _} = rendered(AsText(100000)),
+    {LargeText, _} = rendered(AsText(10 * 1024 * 1024)),
+    ?assert(LargeText < SmallText + 200_000, #{small => SmallText, large => LargeText}).

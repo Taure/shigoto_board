@@ -23,21 +23,24 @@ Configuration of the board, read from the `shigoto_board` application env.
 -define(REDACT_KEYS, [
     ~"password",
     ~"passwd",
-    ~"pwd",
     ~"passphrase",
     ~"secret",
     ~"token",
-    ~"jwt",
-    ~"authorization",
     ~"credential",
+    ~"authorization",
     ~"cookie",
     ~"session",
     ~"signature",
     ~"private",
+    ~"apikey",
     ~"key",
+    ~"pwd",
+    ~"pass",
+    ~"pin",
+    ~"jwt",
     ~"otp",
-    ~"cvv",
     ~"ssn",
+    ~"cvv",
     ~"iban"
 ]).
 

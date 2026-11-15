@@ -265,14 +265,15 @@ Job arguments often hold credentials and personal data, and error text is the
 printed crash reason, which can repeat them. Before a job is shown, `redact`
 decides what is masked:
 
-- a list of key names (default `password`, `passwd`, `pwd`, `passphrase`,
-  `secret`, `token`, `jwt`, `authorization`, `credential`, `cookie`,
-  `session`, `signature`, `private`, `key`, `otp`, `cvv`, `ssn`, `iban`) - in
-  args and meta the value of every key whose name contains one of them, at any
-  depth and in any case, is shown as `[redacted]`. String values, tags and
-  error text are scanned for the same names followed by a value (`token=...`,
-  `"password":"..."`, `secret => ...`) and for `Bearer`/`Basic` credentials.
-  `[]` turns it off.
+- a list of key names (default `password`, `passwd`, `passphrase`, `secret`,
+  `token`, `credential`, `authorization`, `cookie`, `session`, `signature`,
+  `private`, `apikey`, and the short names `key`, `pwd`, `pass`, `pin`, `jwt`,
+  `otp`, `ssn`, `cvv`, `iban`) - in args and meta the value of every key that
+  one of them matches, at any depth and in any case, is shown as `[redacted]`.
+  String values, tags and error text are scanned for the same names followed by
+  a value (`token=...`, `"password":"..."`, `secret => ...`), for
+  `Bearer`/`Basic` credentials and for the user part of a URL
+  (`postgres://app:...@db`). `[]` turns it off.
 - `all` - args, meta, tags and error text are never shown.
 - `{Module, Function}` - `Module:Function(Job)` returns the job map to show and
   the board masks nothing else. If it fails, nothing is shown.
@@ -290,11 +291,30 @@ While Shigoto has an encryption key configured, args and meta are shown as
 both are stored unencrypted and an error can quote the decrypted arguments.
 Use a `{Module, Function}` hook to show more.
 
+A name of four letters or fewer matches a whole word of a key, or that word
+with an `s` after it; a longer name matches anywhere in it. Words are what
+stands between `_`, `-`, `.`, digits and any other byte that is not a letter,
+and a change of case starts a new word. A name with anything but letters in it
+matches anywhere.
+
+| Key | Shown or masked | Why |
+| --- | --- | --- |
+| `className`, `processName`, `keyword`, `monkey`, `footprint`, `bypass`, `shipping` | shown | no word of the key is `ssn`, `key`, `otp`, `pass` or `pin` |
+| `ssn`, `SSN`, `user_ssn`, `userSsn`, `pwd`, `db_pwd`, `otp`, `cvv`, `iban`, `customerIban` | masked | a whole word is a short name |
+| `key`, `api_key`, `apiKey`, `x-api-key`, `unique_key`, `api_keys`, `pin`, `pass` | masked | a whole word is `key`, `pin` or `pass` |
+| `apikey`, `accessToken`, `clientsecret`, `password_hash` | masked | a longer name is part of the key |
+| `max_tokens`, `sessions_count` | masked | `token` and `session` are longer names, and match anywhere |
+
 Matching is by name. A secret stored under an unremarkable key is shown, and so
 is personal data such as an email address in a tag, so use `all` or a hook when
-the default is not enough. A name matches as a part of a key: the default `ssn`
-also masks `processName` and `otp` masks `footprint`. Set your own list when
-the default hides too much.
+the default is not enough, and set your own list when it hides too much.
+
+The board reads a bounded part of a job, whoever decided what is shown. An args
+or meta document of more than 262144 bytes is shown as `[N bytes, not shown]`.
+A string in args or meta and an error text are cut to 2048 bytes, a key or a tag
+to 256, and marked ` ... [N bytes, cut]`; of a job's tags the first 256 are
+shown. A value is cut first and masked after that, and a secret the cut falls
+inside of is masked as a whole.
 
 ### Browser policy
 
