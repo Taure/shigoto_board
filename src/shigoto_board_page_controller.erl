@@ -309,14 +309,20 @@ bin_field(Key, Filters) ->
     end.
 
 -spec ok_list(term()) -> list().
-ok_list({ok, L}) when is_list(L) -> L;
-ok_list(Other) -> unread(Other).
+ok_list(Answer) ->
+    case shigoto_board_failure:read(Answer) of
+        {ok, L} when is_list(L) -> L;
+        Other -> unread(Other)
+    end.
 
 -spec ok_map(term()) -> map().
-ok_map({ok, M}) when is_map(M) -> M;
-ok_map(Other) -> unread(Other).
+ok_map(Answer) ->
+    case shigoto_board_failure:read(Answer) of
+        {ok, M} when is_map(M) -> M;
+        Other -> unread(Other)
+    end.
 
 %% Caught by `page_inner/3`: one read that failed is the whole region unread.
--spec unread(term()) -> no_return().
-unread({error, Reason}) -> throw({shigoto_board_unread, shigoto_board_failure:reason(Reason)});
-unread(_Unexpected) -> throw({shigoto_board_unread, unknown}).
+-spec unread({ok, term()} | {failed, shigoto_board_failure:failure()}) -> no_return().
+unread({failed, Failure}) -> throw({shigoto_board_unread, Failure});
+unread({ok, _NotThatShape}) -> throw({shigoto_board_unread, unknown}).

@@ -184,13 +184,14 @@ redriven([Id | Ids], Done) ->
 -spec discarded_ids(pos_integer()) ->
     {ok, [pos_integer()]} | {failed, shigoto_board_failure:failure()}.
 discarded_ids(Limit) ->
-    try shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => Limit}) of
-        {ok, Jobs} when is_list(Jobs) ->
-            {ok, job_ids(Jobs)};
-        {error, Reason} ->
-            {failed, shigoto_board_failure:reason(Reason)};
-        _Unexpected ->
-            {failed, unknown}
+    try
+        shigoto_board_failure:read(
+            shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => Limit})
+        )
+    of
+        {ok, Jobs} when is_list(Jobs) -> {ok, job_ids(Jobs)};
+        {ok, _NotAList} -> {failed, unknown};
+        {failed, Failure} -> {failed, Failure}
     catch
         _Class:Reason -> {failed, shigoto_board_failure:reason(Reason)}
     end.

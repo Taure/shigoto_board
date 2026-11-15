@@ -8,12 +8,21 @@ keeps: an SQLSTATE, the name of an invalid Shigoto setting, the tag of the
 reason, or that it is not known.
 """.
 
--export([reason/1, why/1]).
+-export([read/1, reason/1, why/1]).
 
 -type failure() ::
     {sqlstate, binary()} | database | {setting, atom()} | {tag, atom()} | not_running | unknown.
 
 -export_type([failure/0]).
+
+-doc """
+What Shigoto's answer to a read came to: the value it read, or why there is
+none. An answer that is neither `{ok, _}` nor `{error, _}` is `unknown`.
+""".
+-spec read(term()) -> {ok, term()} | {failed, failure()}.
+read({ok, Value}) -> {ok, Value};
+read({error, Reason}) -> {failed, reason(Reason)};
+read(_Unexpected) -> {failed, unknown}.
 
 -doc "The part of `Reason` that is safe to log and show.".
 -spec reason(term()) -> failure().
