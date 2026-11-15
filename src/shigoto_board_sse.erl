@@ -20,12 +20,30 @@ so viewers of the same slice with the same role share one render.
 
 A stream ends after `stream_lifetime_ms`, whatever the client does. The page
 opens it with Datastar's `retry: 'always'`, so the browser reconnects and the
-host's auth callback runs again: a revoked session loses its live view within
-one lifetime. A stream asks for its next frame when the one it has is written,
-so a client that reads slowly holds one frame and skips the ticks it missed.
+host's auth callback runs again. While it is open the callback is asked about
+it again every 30 seconds (`ask_again_ms/0`) and before the first frame after
+anyone has acted on the board, and the stream ends when the answer is no
+longer the one it was opened with (`shigoto_board_auth:view_again/1`): a
+revoked session loses its live view within that time.
+
+A stream asks for its next frame when the one it has is written, so a client
+that reads slowly holds one frame and skips the ticks it missed. While a
+frame is being written nothing else is looked at, so a client that stops
+reading holds its stream until the transport gives up on the write (ranch's
+`send_timeout`, 30 seconds by default).
 """.
 
 -export([register/0, stream/1, handle_stream/3]).
+-export([ask_again_ms/0]).
+
+-define(ASK_AGAIN_MS, 30000).
+
+-type held() :: #{
+    monitor := reference(),
+    deadline := integer(),
+    asked := integer(),
+    role := shigoto_board_auth:role()
+}.
 
 -define(PAGES, #{
     ~"overview" => overview,
@@ -68,29 +86,51 @@ subscribe(View, Client) ->
     end.
 
 handle_stream({stream, Code, Headers, Poller}, _Callback, Req0) ->
-    Deadline = erlang:monotonic_time(millisecond) + shigoto_board:stream_lifetime_ms(),
+    Now = erlang:monotonic_time(millisecond),
     Monitor = erlang:monitor(process, Poller),
     Req = cowboy_req:stream_reply(Code, Headers, Req0),
-    hold(Req, Monitor, Deadline).
+    hold(Req, #{
+        monitor => Monitor,
+        deadline => Now + shigoto_board:stream_lifetime_ms(),
+        asked => Now,
+        role => shigoto_board_auth:role(Req0)
+    }).
 
--spec hold(cowboy_req:req(), reference(), integer()) -> no_return().
-hold(Req, Monitor, Deadline) ->
-    case Deadline - erlang:monotonic_time(millisecond) of
-        Left when Left > 0 ->
+-doc "How long an open stream goes without the auth hook being asked about it again.".
+-spec ask_again_ms() -> pos_integer().
+ask_again_ms() ->
+    ?ASK_AGAIN_MS.
+
+-spec hold(cowboy_req:req(), held()) -> no_return().
+hold(Req, Held = #{monitor := Monitor, deadline := Deadline, asked := Asked}) ->
+    Now = erlang:monotonic_time(millisecond),
+    case {Deadline - Now, Asked + ?MODULE:ask_again_ms() - Now} of
+        {Left, _Due} when Left =< 0 ->
+            finish(Req);
+        {_Left, Due} when Due =< 0 ->
+            hold(Req, asked_again(Req, Held, Now));
+        {Left, Due} ->
             receive
                 {shigoto_board_frame, Frame} ->
                     ok = cowboy_req:stream_body(Frame, nofin, Req),
                     ok = shigoto_board_poller:ack(),
-                    hold(Req, Monitor, Deadline);
+                    hold(Req, Held);
+                shigoto_board_acted ->
+                    hold(Req, Held#{asked := Now - ?MODULE:ask_again_ms()});
                 {'DOWN', Monitor, process, _Pid, _Reason} ->
                     finish(Req);
                 _Other ->
-                    hold(Req, Monitor, Deadline)
-            after Left ->
-                finish(Req)
-            end;
-        _ ->
-            finish(Req)
+                    hold(Req, Held)
+            after min(Left, Due) ->
+                hold(Req, Held)
+            end
+    end.
+
+-spec asked_again(cowboy_req:req(), held(), integer()) -> held().
+asked_again(Req, Held = #{role := Role}, Now) ->
+    case shigoto_board_auth:view_again(Req) of
+        {ok, Role} -> Held#{asked := Now};
+        _ -> finish(Req)
     end.
 
 %% Ends the response and the request process. Returning to Nova instead would

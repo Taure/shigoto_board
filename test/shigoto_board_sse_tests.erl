@@ -390,6 +390,141 @@ per_client(Server) ->
     ok = gen_tcp:close(Again),
     ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end).
 
+%% ---------------------------------------------------------------------------
+%% a stream that stays open is asked about again
+%% ---------------------------------------------------------------------------
+
+-define(LOGINS, [{~"olive", ~"pw", operator}, {~"vera", ~"pw", viewer}, {~"aud", ~"pw", auditor}]).
+
+asked_again_test_() ->
+    {foreach,
+        fun() ->
+            ?SERVER:start([
+                {prefix, ~"/shigoto"},
+                {auth, {shigoto_board_test_auth, by_role}},
+                {refresh_ms, 30},
+                {test_logins, ?LOGINS},
+                {test_hook_fails_for, none}
+            ])
+        end,
+        fun ?SERVER:stop/1, [
+            fun(Server) ->
+                {"a stream ends after an action when its user may no longer view",
+                    {timeout, 30, fun() ->
+                        ends_after_an_action(Server, fun() ->
+                            application:set_env(
+                                shigoto_board, test_logins, lists:keydelete(~"vera", 1, ?LOGINS)
+                            )
+                        end)
+                    end}}
+            end,
+            fun(Server) ->
+                {"a stream ends when the hook raises",
+                    {timeout, 30, fun() ->
+                        ends_after_an_action(Server, fun() ->
+                            application:set_env(
+                                shigoto_board, test_hook_fails_for, basic(~"vera")
+                            )
+                        end)
+                    end}}
+            end,
+            fun(Server) ->
+                {"a stream ends when its user may now act, to be opened again with the buttons",
+                    {timeout, 30, fun() -> a_changed_role_ends_the_stream(Server) end}}
+            end,
+            fun(Server) ->
+                {"a stream of someone who may still view stays open",
+                    {timeout, 30, fun() -> stays_open_after_an_action(Server) end}}
+            end,
+            fun(Server) ->
+                {"a stream is asked about again at an interval",
+                    {timeout, 30, fun() -> asked_at_an_interval(Server) end}}
+            end
+        ]}.
+
+%% vera's stream is open when `Revoke` takes her right to view away. Nothing
+%% tells the board, until someone acts.
+ends_after_an_action(Server, Revoke) ->
+    Stream = stream(Server, ~"/shigoto/sse/queues", ~"vera"),
+    {open, First} = until_ended(Stream, 300),
+    ?assertNotEqual(nomatch, binary:match(First, ~"datastar-patch-elements")),
+    Revoke(),
+    {open, _Frames} = until_ended(Stream, 300),
+    ?assertEqual(200, ?SERVER:status(acted(Server, ~"olive"))),
+    ?assertMatch({ended, _}, until_ended(Stream, 10000)),
+    ok = gen_tcp:close(Stream),
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end).
+
+a_changed_role_ends_the_stream(Server) ->
+    Stream = stream(Server, ~"/shigoto/sse/queues", ~"vera"),
+    {open, _First} = until_ended(Stream, 300),
+    application:set_env(shigoto_board, test_logins, [
+        {~"vera", ~"pw", operator} | lists:keydelete(~"vera", 1, ?LOGINS)
+    ]),
+    ?assertEqual(200, ?SERVER:status(acted(Server, ~"olive"))),
+    ?assertMatch({ended, _}, until_ended(Stream, 10000)),
+    ok = gen_tcp:close(Stream).
+
+stays_open_after_an_action(Server) ->
+    Streams = [stream(Server, ~"/shigoto/sse/queues", User) || User <- [~"vera", ~"aud"]],
+    [{open, _} = until_ended(Stream, 200) || Stream <- Streams],
+    ?assertEqual(200, ?SERVER:status(acted(Server, ~"olive"))),
+    [
+        begin
+            {open, Frames} = until_ended(Stream, 400),
+            ?assertNotEqual(nomatch, binary:match(Frames, ~"datastar-patch-elements"))
+        end
+     || Stream <- Streams
+    ],
+    [ok = gen_tcp:close(Stream) || Stream <- Streams].
+
+asked_at_an_interval(Server) ->
+    ?assertEqual(30000, shigoto_board_sse:ask_again_ms()),
+    meck:new(shigoto_board_sse, [passthrough, no_link]),
+    try
+        meck:expect(shigoto_board_sse, ask_again_ms, 0, 100),
+        Stream = stream(Server, ~"/shigoto/sse/queues", ~"aud"),
+        {open, _First} = until_ended(Stream, 300),
+        application:set_env(shigoto_board, test_logins, []),
+        ?assertMatch({ended, _}, until_ended(Stream, 10000)),
+        ok = gen_tcp:close(Stream)
+    after
+        meck:unload(shigoto_board_sse)
+    end.
+
+acted(Server, User) ->
+    Token = binary:copy(~"t", 43),
+    ?SERVER:request(Server, ~"POST /shigoto/queues/default/pause HTTP/1.1", [
+        {~"authorization", basic(User)},
+        {~"cookie", <<"shigoto_board_csrf=", Token/binary>>},
+        {~"x-csrf-token", Token},
+        {~"sec-fetch-site", ~"same-origin"},
+        {~"content-length", ~"0"}
+    ]).
+
+%% What the socket delivers until the response ends, with its last chunk or
+%% the connection, for at most `Cap` ms.
+until_ended(Socket, Cap) ->
+    until_ended(Socket, erlang:monotonic_time(millisecond) + Cap, <<>>).
+
+until_ended(Socket, Deadline, Read) ->
+    Left = Deadline - erlang:monotonic_time(millisecond),
+    case binary:longest_common_suffix([Read, ~"0\r\n\r\n"]) of
+        5 ->
+            {ended, Read};
+        _ when Left =< 0 ->
+            {open, Read};
+        _ ->
+            case gen_tcp:recv(Socket, 0, Left) of
+                {ok, Data} when is_binary(Data) ->
+                    until_ended(Socket, Deadline, <<Read/binary, Data/binary>>);
+                {error, timeout} ->
+                    {open, Read};
+                _Closed ->
+                    {ended, Read}
+            end
+    end.
+
 stream(Server, Path, User) ->
     ?SERVER:open(Server, [
         ~"GET ",

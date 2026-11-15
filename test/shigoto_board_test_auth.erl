@@ -23,9 +23,14 @@ operators_only(Req) ->
 `test_logins` is a list of `{User, Password, Role}`. An `operator` may do
 everything, a `viewer` is marked read-only, an `auditor` is let through to
 view and refused every action, and a `pauser` may only pause and resume. Only
-the first two are named as a client.
+the first two are named as a client. It raises for the `authorization` header in `test_hook_fails_for`.
 """.
 by_role(Req, Attempt) ->
+    _ = [
+        error(hook_failed)
+     || {ok, Authorization} <- [application:get_env(shigoto_board, test_hook_fails_for)],
+        cowboy_req:header(~"authorization", Req) =:= Authorization
+    ],
     case cowboy_req:header(~"authorization", Req) of
         <<"Basic ", Given/binary>> ->
             case

@@ -51,6 +51,16 @@ The name is an atom or a binary of 1 to 255 bytes. Anything else is not used:
 the client is then the peer address, and the board logs
 `shigoto_board_auth_data_invalid` once.
 
+## A stream that stays open
+
+A live stream is one request that can stay open for `stream_lifetime_ms`. The
+hook is asked about it again, as `view` and with the request the stream was
+opened with, every 30 seconds and before the first frame after anyone has
+acted on the board. The stream ends when the hook no longer lets the request
+through, when it raises, and when it now gives the request another role, so
+that the browser opens it again as what it has become. With `{auth, none}`
+nothing is asked.
+
 ## A host override
 
 Nova's `secure` option on the `nova_apps` entry replaces these callbacks with
@@ -70,7 +80,7 @@ read-only. A marker the board cannot read makes such a request read-only.
     redrive_job/1,
     redrive_all/1
 ]).
--export([role/1, client/1]).
+-export([role/1, client/1, view_again/1]).
 -export([forget_warnings/0]).
 
 -define(CLIENT_BYTES, 255).
@@ -127,6 +137,29 @@ role(#{auth_data := #{shigoto_board_read_only := _Unreadable}} = Req) ->
     viewer;
 role(_Req) ->
     operator.
+
+-doc """
+Asks the hook again whether `Req`, the request an open live stream was opened
+with, may still view: `{ok, Role}` with the role it has now, `stop` when the
+hook refuses it, answers anything else or raises.
+""".
+-spec view_again(map()) -> {ok, role()} | stop.
+view_again(Req0) ->
+    Req = maps:remove(auth_data, Req0),
+    case shigoto_board:auth() of
+        {ok, none} ->
+            {ok, role(Req0)};
+        {ok, {_Module, _Function}} ->
+            try asked(Req, view) of
+                true -> {ok, operator};
+                {true, AuthData} -> {ok, role(Req#{auth_data => AuthData})};
+                _Refused -> stop
+            catch
+                _:_ -> stop
+            end;
+        {error, _Reason} ->
+            stop
+    end.
 
 -doc "Whose live stream the request opens. See the moduledoc.".
 -spec client(map()) -> client().

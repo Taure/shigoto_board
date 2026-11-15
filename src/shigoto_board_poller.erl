@@ -25,7 +25,7 @@ exits.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, subscribe/2, ack/0, stream_count/0]).
+-export([start_link/0, subscribe/2, ack/0, acted/0, stream_count/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(SELECTOR, ~"#page").
@@ -67,6 +67,14 @@ subscribe(View, Client) ->
 ack() ->
     gen_server:cast(?MODULE, {ack, self()}).
 
+-doc """
+Tell every subscribed stream that someone has acted on the board: each
+receives `shigoto_board_acted`, before its next frame.
+""".
+-spec acted() -> ok.
+acted() ->
+    gen_server:cast(?MODULE, acted).
+
 -doc "Number of streams currently subscribed.".
 -spec stream_count() -> non_neg_integer().
 stream_count() ->
@@ -107,6 +115,9 @@ handle_cast({ack, Pid}, State = #{subscribers := Subscribers}) ->
         _ ->
             {noreply, State}
     end;
+handle_cast(acted, State = #{subscribers := Subscribers}) ->
+    _ = [Pid ! shigoto_board_acted || Pid := _Subscriber <- Subscribers],
+    {noreply, State};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 

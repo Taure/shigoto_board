@@ -39,6 +39,9 @@ the queues Shigoto is configured to run (404), a job id must be a positive
 integer, the query string must parse and none of its names or values may hold
 a control character (400), or the request is answered without touching
 Shigoto.
+
+After an action every open live stream asks the host's auth hook about itself
+again before its next frame (`shigoto_board_poller:acted/0`).
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -114,6 +117,8 @@ csrf_verified(Req, Action) ->
                         path => maps:get(path, Req, undefined)
                     }),
                     oneshot([~"Nothing was done: ", shigoto_board_failure:why(Failure), ~"."])
+            after
+                shigoto_board_poller:acted()
             end;
         {error, Reason} ->
             ?LOG_NOTICE(#{
