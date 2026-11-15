@@ -138,11 +138,13 @@ outcome(Call) ->
     end.
 
 -spec failure(term()) -> failure().
-failure({pgsql_error, #{code := Code}}) ->
-    case is_sqlstate(Code) of
-        true -> {sqlstate, Code};
-        false -> database
+failure({pgsql_error, #{code := <<Code:5/binary>>}}) ->
+    case <<<<C>> || <<C>> <= Code, (C >= $0 andalso C =< $9) orelse (C >= $A andalso C =< $Z)>> of
+        Code -> {sqlstate, Code};
+        _NotAnSqlstate -> database
     end;
+failure({pgsql_error, Fields}) when is_map(Fields) ->
+    database;
 failure({shigoto_config, {invalid, Setting, _Value}}) when is_atom(Setting) ->
     {setting, Setting};
 failure({shigoto_db, {Failed, _Reason}}) when is_atom(Failed) ->
@@ -151,16 +153,13 @@ failure({shigoto_db, Failed}) when is_atom(Failed) ->
     {tag, Failed};
 failure(Reason) when is_atom(Reason) ->
     {tag, Reason};
-failure(Reason) when is_tuple(Reason), is_atom(element(1, Reason)) ->
-    {tag, element(1, Reason)};
+failure(Reason) when is_tuple(Reason), tuple_size(Reason) > 0 ->
+    case element(1, Reason) of
+        Tag when is_atom(Tag) -> {tag, Tag};
+        _NoTag -> unknown
+    end;
 failure(_Reason) ->
     unknown.
-
--spec is_sqlstate(term()) -> boolean().
-is_sqlstate(<<Code:5/binary>>) ->
-    <<<<C>> || <<C>> <= Code, (C >= $0 andalso C =< $9) orelse (C >= $A andalso C =< $Z)>> =:= Code;
-is_sqlstate(_Code) ->
-    false.
 
 -spec notice(iodata(), ok | {failed, failure()}) -> none | iodata().
 notice(_What, ok) ->
@@ -185,15 +184,16 @@ why(unknown) -> ~"it failed for a reason the board does not know".
 %% when it is one of the queues Shigoto is configured to run.
 -spec queue(map()) -> {ok, binary()} | error.
 queue(Req) ->
-    Name =
-        try
-            uri_string:percent_decode(binding(~"queue", Req))
-        catch
-            _:_ -> error
-        end,
-    case is_binary(Name) andalso lists:member(Name, shigoto_board:queue_names()) of
-        true -> {ok, Name};
-        false -> error
+    try uri_string:percent_decode(binding(~"queue", Req)) of
+        Name when is_binary(Name) ->
+            case lists:member(Name, shigoto_board:queue_names()) of
+                true -> {ok, Name};
+                false -> error
+            end;
+        _ ->
+            error
+    catch
+        _:_ -> error
     end.
 
 -spec job_id(map()) -> {ok, pos_integer()} | error.

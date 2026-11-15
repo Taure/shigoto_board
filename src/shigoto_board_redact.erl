@@ -84,7 +84,7 @@ unframed(Text) when is_binary(Text) ->
             case frames_masked(Decoded) of
                 Decoded -> Text;
                 ?ENCRYPTED -> ?ENCRYPTED;
-                Masked -> iolist_to_binary(json:encode(Masked))
+                Masked -> iolist_to_binary(json:encode(Masked, fun json:encode_value/2))
             end
     catch
         _:_ -> Text
@@ -118,7 +118,7 @@ visible_meta(Meta) when is_binary(Meta) ->
         Decoded when is_map(Decoded) ->
             case visible_meta(Decoded) of
                 Decoded -> Meta;
-                Visible -> iolist_to_binary(json:encode(Visible))
+                Visible -> iolist_to_binary(json:encode(Visible, fun json:encode_value/2))
             end;
         _NotAnObject ->
             Meta
