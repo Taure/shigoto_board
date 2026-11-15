@@ -67,9 +67,10 @@ setup() ->
     meck:expect(shigoto_dashboard, search_jobs, fun search_jobs/1),
     meck:expect(shigoto, retry, fun retry/2),
     meck:expect(shigoto, get_job, fun get_job/1),
-    ok.
+    shigoto_board_test_log:start().
 
-cleanup(_) ->
+cleanup(Log) ->
+    shigoto_board_test_log:stop(Log),
     true = ets:delete(?JOBS),
     _ = [ets:delete(shigoto_board_confirm) || ets:whereis(shigoto_board_confirm) =/= undefined],
     meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
@@ -617,9 +618,17 @@ a_refused_statement_is_reported_without_its_text() ->
     ?assertEqual(Unread, notices(?M:redrive_all(req(#{}, ~"")))),
     ?assertEqual(Unread, notices(?M:redrive_all(confirmed(Again)))),
     {status, 200, _, Asking} = ?M:redrive_all(req(#{}, ~"")),
+    Logged = shigoto_board_test_log:events(),
+    ?assertEqual(
+        [{error, ~"shigoto_board_action_failed", {sqlstate, ~"23514"}}],
+        lists:usort([
+            {Level, Msg, Reason}
+         || #{level := Level, msg := Msg, reason := Reason} <- Logged
+        ])
+    ),
     [
         ?assertEqual({Leaked, nomatch}, {Leaked, binary:match(Body, Leaked)})
-     || Body <- [Redriven, Asking],
+     || Body <- [Redriven, Asking, iolist_to_binary(io_lib:format(~"~0tp", [Logged]))],
         Leaked <- [~"4111", ~"Failing row", ~"violates", ~"shigoto_jobs_check"]
     ].
 
