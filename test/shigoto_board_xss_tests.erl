@@ -234,7 +234,7 @@ printable(X) ->
 
 check(IoData) ->
     Html = iolist_to_binary(IoData),
-    Tags = tags(Html),
+    Tags = shigoto_board_test_markup:tags(Html),
     ?assertEqual(count(Html, ~"<"), length(Tags)),
     ?assertEqual(count(Html, ~">"), length(Tags)),
     [check_tag(Tag) || Tag <- Tags],
@@ -261,7 +261,7 @@ check_value(_Tag, ~"data-show", Value) ->
 check_value(_Tag, Name, Value) when
     Name =:= ~"data-board-action"; Name =:= ~"data-board-stream"; Name =:= ~"href"; Name =:= ~"src"
 ->
-    Url = unescape(Value),
+    Url = shigoto_board_test_markup:unescape(Value),
     ?assertEqual(
         {Url, match},
         {Url,
@@ -273,42 +273,6 @@ check_value(~"progress", Name, Value) when Name =:= ~"value"; Name =:= ~"max" ->
     ?assertEqual(match, re:run(Value, ~"^(100|[0-9]{1,2})$", [{capture, none}]));
 check_value(_Tag, _Name, _Value) ->
     ok.
-
-tags(Html) ->
-    Pattern =
-        ~"<(/?)([A-Za-z!][A-Za-z0-9]*)((?:\\s+[^\\s=<>\"']+(?:=\"[^\"<>]*\")?)*)\\s*>",
-    case re:run(Html, Pattern, [global, {capture, all_but_first, binary}]) of
-        {match, Matches} -> [tag(Match) || Match <- Matches];
-        nomatch -> []
-    end.
-
-tag([~"/", Name, _Attributes]) ->
-    {closing, Name};
-tag([~"", Name, Attributes]) ->
-    {opening, Name, attributes(Attributes)}.
-
-attributes(Raw) ->
-    case
-        re:run(Raw, ~"\\s+([^\\s=<>\"']+)(?:=\"([^\"<>]*)\")?", [
-            global, {capture, all_but_first, binary}
-        ])
-    of
-        {match, Matches} -> [attribute(Match) || Match <- Matches];
-        nomatch -> []
-    end.
-
-attribute([Name]) -> {Name, ~""};
-attribute([Name, Value]) -> {Name, Value}.
-
-unescape(Value) ->
-    unescape(Value, [
-        {~"&lt;", ~"<"}, {~"&gt;", ~">"}, {~"&quot;", ~"\""}, {~"&#39;", ~"'"}, {~"&amp;", ~"&"}
-    ]).
-
-unescape(Value, []) ->
-    Value;
-unescape(Value, [{Entity, Char} | Rest]) ->
-    unescape(binary:replace(Value, Entity, Char, [global]), Rest).
 
 count(Html, Needle) ->
     length(binary:matches(Html, Needle)).

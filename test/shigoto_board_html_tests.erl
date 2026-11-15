@@ -92,6 +92,16 @@ render(IoData) ->
 has(Bin, Needle) ->
     binary:match(Bin, Needle) =/= nomatch.
 
+%% What is on a page is asked of its elements, not of how they are written.
+elements(Html, Name) ->
+    shigoto_board_test_markup:elements(Html, Name).
+
+texts(Html, Name) ->
+    shigoto_board_test_markup:texts(Html, Name).
+
+in_class(Html, Name, Class) ->
+    [Text || {#{~"class" := Found}, Text} <- elements(Html, Name), Found =:= Class].
+
 %% ---------------------------------------------------------------------------
 %% tests
 %% ---------------------------------------------------------------------------
@@ -114,10 +124,14 @@ queues_render_action_buttons_test() ->
     ?assert(has(B, ~"data-on:click")).
 
 jobs_in_an_unknown_state_are_counted_per_queue_test() ->
-    Badge = ~"<span class=\"badge badge-yellow\">3 in an unknown state</span>",
     Odd = [#{queue => ~"default", available => 1, other => 3}],
-    ?assert(has(render(shigoto_board_html:queues_html(Odd)), Badge)),
-    ?assert(has(render(shigoto_board_html:overview_html(counts(), Odd, workers(), 0)), Badge)),
+    [
+        ?assertEqual([~"3 in an unknown state"], in_class(Page, ~"span", ~"badge badge-yellow"))
+     || Page <- [
+            render(shigoto_board_html:queues_html(Odd)),
+            render(shigoto_board_html:overview_html(counts(), Odd, workers(), 0))
+        ]
+    ],
     [
         ?assertNot(has(render(shigoto_board_html:queues_html([Queue])), ~"unknown state"))
      || Queue <- queues() ++ [#{queue => ~"q", other => Other} || Other <- [0, -1, ~"3", null]]
@@ -130,11 +144,14 @@ workers_empty_state_test() ->
 jobs_render_filter_and_actions_test() ->
     B = render(shigoto_board_html:jobs_html(jobs(), filters())),
     ?assert(has(B, ~"filter-bar")),
-    ?assert(has(B, ~"<form")),
+    ?assertMatch([_], elements(B, ~"form")),
     ?assertNot(has(B, ~"/jobs/7/retry")),
     ?assert(has(B, ~"/jobs/7/cancel")),
     %% retryable state pre-selected in the filter dropdown
-    ?assert(has(B, ~"value=\"retryable\" selected")),
+    ?assertEqual(
+        [~"retryable"],
+        [Value || {#{~"value" := Value, ~"selected" := _}, _} <- elements(B, ~"option")]
+    ),
     %% row-expand uses a client-only signal, detail row is present
     ?assert(has(B, ~"$_open_7")),
     ?assert(has(B, ~"detail-row")).
@@ -146,7 +163,7 @@ jobs_empty_state_test() ->
 batches_render_progress_test() ->
     B = render(shigoto_board_html:batches_html(batches())),
     %% (4 + 1) / 10 = 50%
-    ?assert(has(B, ~"<progress class=\"bar\" max=\"100\" value=\"50\"></progress>")),
+    ?assertMatch([{#{~"max" := ~"100", ~"value" := ~"50"}, _}], elements(B, ~"progress")),
     ?assert(has(B, ~"my_cb")).
 
 cron_render_test() ->
@@ -159,7 +176,8 @@ cron_entry_with_options_test() ->
         timezone => ~"Europe/Stockholm"
     }},
     B = render(shigoto_board_html:cron_html([Entry, {~"bad", ~"* * * * *", #{~"k" => ~"s3cr3t"}}])),
-    ?assert(has(B, ~"<td>nightly</td><td class=\"mono\">0 0 * * *</td>")),
+    ?assert(lists:member(~"nightly", texts(B, ~"td"))),
+    ?assert(lists:member(~"0 0 * * *", in_class(B, ~"td", ~"mono"))),
     ?assert(has(B, ~"some_worker")),
     ?assert(has(B, ~"malformed entry")),
     ?assertNot(has(B, ~"s3cr3t")),
@@ -188,11 +206,20 @@ the_last_page_has_no_next_test() ->
     Filters = fun(Page) ->
         #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => Page}
     end,
+    Link = fun(Page, Text) ->
+        [Href || {#{~"href" := Href}, Found} <- elements(Page, ~"a"), Found =:= Text]
+    end,
     Before = render(shigoto_board_html:jobs_html(Jobs, Filters(399))),
-    ?assert(has(Before, ~"/jobs?page=400\">Next</a>")),
+    [Next] = Link(Before, ~"Next"),
+    ?assert(has(Next, ~"/jobs?page=400")),
     Last = render(shigoto_board_html:jobs_html(Jobs, Filters(400))),
-    ?assert(has(Last, ~"<button class=\"btn btn-sm\" disabled>Next</button>")),
-    ?assert(has(Last, ~"/jobs?page=399\">Previous</a>")),
+    ?assertEqual([], Link(Last, ~"Next")),
+    ?assertMatch(
+        [#{~"disabled" := _}],
+        [Attributes || {Attributes, ~"Next"} <- elements(Last, ~"button")]
+    ),
+    [Previous] = Link(Last, ~"Previous"),
+    ?assert(has(Previous, ~"/jobs?page=399")),
     ?assertNot(has(Last, ~"page=401")).
 
 a_long_name_is_shortened_test_() ->
@@ -247,13 +274,25 @@ a_long_name_is_shortened_test_() ->
                 B = render(
                     shigoto_board_html:jobs_html([], Filters#{filter_queue := Kept}, viewer)
                 ),
-                ?assert(has(B, <<"value=\"", Kept/binary, "\"">>))
+                ?assert(
+                    lists:member(Kept, [V || {#{~"value" := V}, _} <- elements(B, ~"input")])
+                )
             end},
             {"a queue is still acted on by its whole name", fun() ->
                 Name = binary:copy(~"q", 300),
                 B = render(shigoto_board_html:queues_html([#{queue => Name}], operator)),
-                ?assert(has(B, <<"/queues/", Name/binary, "/pause\"">>)),
-                ?assert(has(B, <<"<td>", (binary:copy(~"q", 120))/binary, "\x{2026}"/utf8>>))
+                ?assertEqual(
+                    [
+                        <<"/shigoto/queues/", Name/binary, End/binary>>
+                     || End <- [~"/pause", ~"/resume"]
+                    ],
+                    [Url || {#{~"data-board-action" := Url}, _} <- elements(B, ~"button")]
+                ),
+                ?assert(
+                    lists:member(
+                        <<(binary:copy(~"q", 120))/binary, "\x{2026}"/utf8>>, texts(B, ~"td")
+                    )
+                )
             end}
         ].
 
@@ -263,9 +302,11 @@ the_buttons_are_the_ones_shigoto_acts_on_test_() ->
         {binary_to_list(State), fun() ->
             B = render(shigoto_board_html:jobs_html([#{id => 7, state => State}], Filters)),
             ?assertEqual({retry, Retry}, {retry, has(B, ~"/jobs/7/retry")}),
-            ?assertEqual({retry, Retry}, {retry, has(B, ~">Retry</button>")}),
+            ?assertEqual({retry, Retry}, {retry, lists:member(~"Retry", texts(B, ~"button"))}),
             ?assertEqual({cancel, Cancel}, {cancel, has(B, ~"/jobs/7/cancel")}),
-            ?assertEqual({cancel, Cancel}, {cancel, has(B, ~">Cancel</button>")})
+            ?assertEqual(
+                {cancel, Cancel}, {cancel, lists:member(~"Cancel", texts(B, ~"button"))}
+            )
         end}
      || {State, Retry, Cancel} <- [
             {~"available", false, true},
@@ -289,20 +330,27 @@ a_viewer_gets_no_buttons_test_() ->
                     ?assert(has(Operator, Needle)),
                     ?assertNot(has(Viewer, Needle))
                 end
-             || Needle <- [
-                    ~"data-board-action",
-                    ~"@post",
-                    ~"Actions</th>",
-                    ~"<button class=\"btn btn-sm btn-"
-                ]
+             || Needle <- [~"data-board-action", ~"@post"]
             ],
-            ?assertEqual(Columns, length(binary:matches(Viewer, ~"<th")) - 1),
-            ?assertEqual(Columns + 1, length(binary:matches(Operator, ~"<th")) - 1),
+            ?assertEqual(
+                {true, false},
+                {
+                    lists:member(~"Actions", texts(Operator, ~"th")),
+                    lists:member(~"Actions", texts(Viewer, ~"th"))
+                }
+            ),
+            ?assertMatch([_ | _], elements(Operator, ~"button")),
+            ?assertEqual([], [
+                Button
+             || {#{~"data-on:click" := _}, _} = Button <- elements(Viewer, ~"button")
+            ]),
+            ?assertEqual(Columns, length(texts(Viewer, ~"th"))),
+            ?assertEqual(Columns + 1, length(texts(Operator, ~"th"))),
             ?assert(has(Viewer, Shown))
         end}
      || {Name, Render, Columns, Shown} <- [
             {"queues", fun(Role) -> shigoto_board_html:queues_html(queues(), Role) end, 5,
-                ~"<td>default</td>"},
+                ~"default"},
             {"jobs", fun(Role) -> shigoto_board_html:jobs_html(jobs(), Filters, Role) end, 7,
                 ~"my_worker"},
             {"dead-letter", fun(Role) -> shigoto_board_html:dlq_html(discarded(), Role) end, 6,
@@ -312,8 +360,15 @@ a_viewer_gets_no_buttons_test_() ->
 
 the_detail_row_spans_the_columns_there_are_test() ->
     Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
-    ?assert(has(render(shigoto_board_html:jobs_html(jobs(), Filters, operator)), ~"colspan=\"8\"")),
-    ?assert(has(render(shigoto_board_html:jobs_html(jobs(), Filters, viewer)), ~"colspan=\"7\"")),
+    Spans = fun(Role) ->
+        [
+            Span
+         || {#{~"colspan" := Span}, _} <- elements(
+                render(shigoto_board_html:jobs_html(jobs(), Filters, Role)), ~"td"
+            )
+        ]
+    end,
+    ?assertEqual({[~"8"], [~"7"]}, {Spans(operator), Spans(viewer)}),
     ?assertEqual(
         render(shigoto_board_html:jobs_html(jobs(), Filters)),
         render(shigoto_board_html:jobs_html(jobs(), Filters, operator))
@@ -328,24 +383,31 @@ the_detail_row_spans_the_columns_there_are_test() ->
     ).
 
 notices_test() ->
-    ?assertEqual(~"<div id=\"notice\"></div>", render(shigoto_board_html:notice_html(none))),
+    Divs = fun(Notice) -> elements(render(shigoto_board_html:notice_html(Notice)), ~"div") end,
+    ?assertEqual([{#{~"id" => ~"notice"}, ~""}], Divs(none)),
     ?assertEqual(
-        ~"<div id=\"notice\"><div class=\"alert alert-red\">a &lt; b</div></div>",
-        render(shigoto_board_html:notice_html([~"a ", ~"< b"]))
+        [{#{~"id" => ~"notice"}, ~""}, {#{~"class" => ~"alert alert-red"}, ~"a < b"}],
+        Divs([~"a ", ~"< b"])
     ),
     ?assertEqual(
-        ~"<div id=\"notice\"><div class=\"alert alert-blue\">a &lt; b</div></div>",
-        render(shigoto_board_html:notice_html({info, ~"a < b"}))
+        [{#{~"id" => ~"notice"}, ~""}, {#{~"class" => ~"alert alert-blue"}, ~"a < b"}],
+        Divs({info, ~"a < b"})
     ),
     Question = render(
         shigoto_board_html:notice_html(
             {confirm, ~"Redrive 3 <jobs>?", ~"Redrive <3>", ~"/shigoto/dlq/redrive-all?a=1&b=2"}
         )
     ),
-    ?assert(has(Question, ~"<div class=\"alert alert-blue\">Redrive 3 &lt;jobs&gt;? <button")),
-    ?assert(has(Question, ~"data-board-action=\"/shigoto/dlq/redrive-all?a=1&amp;b=2\"")),
-    ?assert(has(Question, ~">Redrive &lt;3&gt;</button>")),
-    ?assert(has(Question, ~"data-on:click=\"el.closest('.alert').remove()\">Do nothing</button>")).
+    ?assertEqual([~"Redrive 3 <jobs>? "], in_class(Question, ~"div", ~"alert alert-blue")),
+    ?assertMatch(
+        [
+            {#{~"data-board-action" := ~"/shigoto/dlq/redrive-all?a=1&b=2"}, ~"Redrive <3>"},
+            {#{~"data-on:click" := ~"el.closest('.alert').remove()"}, ~"Do nothing"}
+        ],
+        elements(Question, ~"button")
+    ),
+    ?assertNot(has(Question, ~"<jobs>")),
+    ?assertNot(has(Question, ~"a=1&b=2")).
 
 dlq_empty_state_test() ->
     B = render(shigoto_board_html:dlq_html([])),
@@ -368,8 +430,8 @@ dlq_truncates_long_error_test() ->
     ?assertNot(has(B, binary:copy(~"x", 200))).
 
 runs_are_shown_with_what_is_left_test_() ->
-    Left = fun(N) ->
-        <<" <span class=\"text-dim\">(", (integer_to_binary(N))/binary, " left)</span></td>">>
+    Runs = fun(B) ->
+        {in_class(B, ~"td", ~"text-right"), in_class(B, ~"span", ~"text-dim")}
     end,
     Jobs = fun(Job) ->
         render(shigoto_board_html:jobs_html([Job#{id => 7}], filters()))
@@ -377,29 +439,29 @@ runs_are_shown_with_what_is_left_test_() ->
     [
         {"a job given back twenty times", fun() ->
             B = Jobs(#{state => ~"available", attempt => 21, max_attempts => 23}),
-            ?assert(has(B, <<">21", (Left(2))/binary>>)),
+            ?assertEqual({[~"21 "], [~"(2 left)"]}, Runs(B)),
             ?assertNot(has(B, ~"21/23")),
-            ?assert(has(B, ~">Runs</th>")),
-            ?assertNot(has(B, ~"Attempt</th>"))
+            ?assert(lists:member(~"Runs", texts(B, ~"th"))),
+            ?assertEqual([], [Th || Th <- texts(B, ~"th"), has(Th, ~"Attempt")])
         end},
         {"a running job", fun() ->
             B = Jobs(#{state => ~"executing", attempt => 1, max_attempts => 3}),
-            ?assert(has(B, <<">1", (Left(2))/binary>>))
+            ?assertEqual({[~"1 "], [~"(2 left)"]}, Runs(B))
         end},
         {"more runs than the maximum", fun() ->
             B = Jobs(#{state => ~"retryable", attempt => 4, max_attempts => 3}),
-            ?assert(has(B, <<">4", (Left(0))/binary>>))
+            ?assertEqual({[~"4 "], [~"(0 left)"]}, Runs(B))
         end},
         {"counters that are not numbers", fun() ->
             B = Jobs(#{state => ~"available", attempt => ~"two", max_attempts => null}),
-            ?assert(has(B, ~">two</td>")),
+            ?assertEqual({[~"two"], []}, Runs(B)),
             ?assertNot(has(B, ~" left)"))
         end}
     ] ++
         [
             {binary_to_list(State), fun() ->
                 B = Jobs(#{state => State, attempt => 2, max_attempts => 5}),
-                ?assert(has(B, ~"<td class=\"text-right\">2</td>")),
+                ?assertEqual({[~"2"], []}, Runs(B)),
                 ?assertNot(has(B, ~" left)"))
             end}
          || State <- [~"completed", ~"discarded", ~"cancelled"]
@@ -410,20 +472,20 @@ runs_are_shown_with_what_is_left_test_() ->
                 B = render(
                     shigoto_board_html:dlq_html([Job#{attempt => 9, max_attempts => 9}])
                 ),
-                ?assert(has(B, ~">Runs</th>")),
-                ?assert(has(B, ~"<td class=\"text-right\">9</td>")),
+                ?assert(lists:member(~"Runs", texts(B, ~"th"))),
+                ?assertEqual([~"9"], in_class(B, ~"td", ~"text-right")),
                 ?assertNot(has(B, ~"9/9")),
-                ?assertNot(has(B, ~"Attempt</th>"))
+                ?assertEqual([], [Th || Th <- texts(B, ~"th"), has(Th, ~"Attempt")])
             end},
             {"failures", fun() ->
                 B = render(shigoto_board_html:failures_html([#{id => 1, attempt => 2}])),
-                ?assert(has(B, ~">Runs</th>")),
-                ?assertNot(has(B, ~"Attempt</th>"))
+                ?assert(lists:member(~"Runs", texts(B, ~"th"))),
+                ?assertEqual([], [Th || Th <- texts(B, ~"th"), has(Th, ~"Attempt")])
             end},
             {"an error names its run", fun() ->
                 B = Jobs(#{state => ~"retryable", errors => put_back_entries()}),
-                ?assert(has(B, ~"class=\"error-attempt\">Run 1</span>")),
-                ?assertNot(has(B, ~">Attempt 1<"))
+                ?assertEqual([~"Run 1"], in_class(B, ~"span", ~"error-attempt")),
+                ?assertNot(has(B, ~"Attempt 1"))
             end}
         ].
 
@@ -461,7 +523,7 @@ same_second(Seconds, Form, Shown) ->
         )
     ),
     case erlang:system_time(second) of
-        Now -> {Shown, has(B, <<">", Shown/binary, "<">>)};
+        Now -> {Shown, lists:member(Shown, in_class(B, ~"td", ~"text-dim"))};
         _Later -> same_second(Seconds, Form, Shown)
     end.
 
@@ -488,7 +550,7 @@ a_time_that_cannot_be_read_is_a_dash_test_() ->
             B = render(
                 shigoto_board_html:jobs_html([#{id => 7, inserted_at => Inserted}], filters())
             ),
-            ?assert(has(B, ~"<td class=\"text-dim\">-</td>")),
+            ?assertEqual([~"-"], in_class(B, ~"td", ~"text-dim")),
             ?assertNot(has(B, ~" ago")),
             ?assertNot(has(B, ~"just now"))
         end}
@@ -520,7 +582,7 @@ put_back_is_not_a_failed_attempt_test() ->
     ?assert(has(B, ~"Put back for 30s")),
     ?assert(has(B, ~"Put back for 5s")),
     ?assert(has(B, ~"gone_worker")),
-    ?assertEqual(1, length(binary:matches(B, ~"class=\"error-attempt\""))),
+    ?assertMatch([_], in_class(B, ~"span", ~"error-attempt")),
     ?assertEqual(1, length(binary:matches(B, ~"error-msg"))),
     ?assertEqual(2, length(binary:matches(B, ~"class=\"put-back\""))).
 
@@ -535,8 +597,9 @@ put_back_without_a_duration_test() ->
     [Job] = jobs(),
     Errors = [#{~"attempt" => 1, ~"error" => ~"why", ~"snoozed" => ~"<b>soon</b>"}],
     B = render(shigoto_board_html:jobs_html([Job#{errors => Errors}], filters())),
-    ?assert(has(B, ~"Error History (0), put back 1 time<")),
-    ?assert(has(B, ~">Put back<")),
+    Texts = shigoto_board_test_markup:texts(B),
+    ?assert(lists:member(~"Error History (0), put back 1 time", Texts)),
+    ?assert(lists:member(~"Put back", Texts)),
     ?assertNot(has(B, ~"soon")).
 
 dlq_last_error_is_the_last_failure_test() ->
@@ -562,27 +625,32 @@ put_back_survives_hidden_error_text_test() ->
 
 page_shell_wraps_region_test() ->
     B = render(shigoto_board_html:page(~"queues", ~"/shigoto/sse/queues", ~"<p>x</p>", ~"tok")),
-    ?assert(has(B, ~"<!DOCTYPE html>")),
-    ?assert(has(B, ~"datastar.js")),
-    ?assert(has(B, ~"data-board-stream=\"/shigoto/sse/queues\"")),
-    ?assert(
-        has(
-            B,
-            ~"data-init=\"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})\""
-        )
+    ?assertMatch([{opening, ~"!DOCTYPE", _} | _], shigoto_board_test_markup:tags(B)),
+    ?assertMatch([{#{~"src" := ~"/shigoto/assets/js/datastar.js"}, _}], elements(B, ~"script")),
+    Divs = elements(B, ~"div"),
+    ?assertMatch(
+        [
+            #{
+                ~"data-board-stream" := ~"/shigoto/sse/queues",
+                ~"data-init" :=
+                    ~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})"
+            }
+        ],
+        [Attributes || {#{~"data-init" := _} = Attributes, _} <- Divs]
     ),
-    ?assert(has(B, ~"id=\"page\"")),
-    ?assert(has(B, ~"<main class=\"main\"><div id=\"notice\"></div>")),
-    ?assert(has(B, ~"<body data-board-csrf=\"tok\">")),
-    %% active nav item marked
-    ?assert(has(B, ~"class=\"active\"")).
+    ?assertMatch([_], [Page || {#{~"id" := ~"page"}, _} = Page <- Divs]),
+    ?assertMatch([_], [Notice || {#{~"id" := ~"notice"}, ~""} = Notice <- Divs]),
+    ?assertMatch([{#{~"class" := ~"main"}, _}], elements(B, ~"main")),
+    ?assertMatch([{#{~"data-board-csrf" := ~"tok"}, _}], elements(B, ~"body")),
+    ?assertEqual([~"Queues"], in_class(B, ~"a", ~"active")).
 
 notice_region_test() ->
-    ?assertEqual(~"<div id=\"notice\"></div>", render(shigoto_board_html:notice_html(none))),
+    Notice = render(shigoto_board_html:notice_html([~"a ", [~"<b>"], ~" & c"])),
     ?assertEqual(
-        ~"<div id=\"notice\"><div class=\"alert alert-red\">a &lt;b&gt; &amp; c</div></div>",
-        render(shigoto_board_html:notice_html([~"a ", [~"<b>"], ~" & c"]))
-    ).
+        [{#{~"id" => ~"notice"}, ~""}, {#{~"class" => ~"alert alert-red"}, ~"a <b> & c"}],
+        elements(Notice, ~"div")
+    ),
+    ?assertEqual([], elements(Notice, ~"b")).
 
 static_page_has_no_stream_test() ->
     B = render(shigoto_board_html:page(~"cron", none, ~"<p>x</p>", ~"tok")),
@@ -601,5 +669,5 @@ html_is_escaped_test() ->
         }
     ],
     B = render(shigoto_board_html:workers_html(Evil)),
-    ?assert(has(B, ~"&lt;script&gt;")),
-    ?assertNot(has(B, ~"<script>")).
+    ?assert(lists:member(~"<script>", texts(B, ~"td"))),
+    ?assertEqual([], elements(B, ~"script")).

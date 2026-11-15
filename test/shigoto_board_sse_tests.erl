@@ -280,7 +280,7 @@ stream_test_() ->
 lifetime(Server) ->
     Started = erlang:monotonic_time(millisecond),
     Socket = stream(Server, ~"/shigoto/sse/queues"),
-    {_State, Bytes} = ?SERVER:read(Socket, 1500),
+    {ended, Bytes} = until_ended(Socket, 10000),
     ok = gen_tcp:close(Socket),
     ?assertMatch(<<"HTTP/1.1 200", _/binary>>, Bytes),
     ?assertNotEqual(nomatch, binary:match(Bytes, ~"datastar-patch-elements")),
