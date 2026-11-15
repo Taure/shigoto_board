@@ -28,6 +28,8 @@ config_test_() ->
         fun a_hook_with_two_arguments_is_told_the_attempt/0,
         fun a_hook_with_one_argument_is_asked_as_before/0,
         fun a_read_only_answer_stops_every_action/0,
+        fun a_read_only_marker_is_the_atom_true_or_false/0,
+        fun a_client_is_a_name_of_bounded_size/0,
         fun nothing_passes_without_a_hook/0,
         fun role_is_read_from_the_auth_data/0,
         fun a_client_is_the_hooks_key_or_the_peer_address/0
@@ -200,6 +202,70 @@ a_read_only_answer_stops_every_action() ->
         meck:unload(shigoto_board_auth_hook)
     end.
 
+a_read_only_marker_is_the_atom_true_or_false() ->
+    meck:new(shigoto_board_auth_hook, [non_strict]),
+    Log = shigoto_board_test_log:start(),
+    try
+        application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
+        [
+            begin
+                Answer = {true, #{user => ~"ops", shigoto_board_read_only => Marker}},
+                meck:expect(shigoto_board_auth_hook, check, Hook(Answer)),
+                [
+                    begin
+                        ?assertEqual(
+                            {Marker, Callback, {false, 403, #{}}},
+                            {Marker, Callback, shigoto_board_auth:Callback(#{path => ~"/shigoto"})}
+                        ),
+                        ?assertMatch(
+                            [
+                                #{
+                                    level := warning,
+                                    msg := ~"shigoto_board_auth_data_invalid",
+                                    key := shigoto_board_read_only,
+                                    path := ~"/shigoto"
+                                }
+                            ],
+                            shigoto_board_test_log:events()
+                        )
+                    end
+                 || {Callback, _Attempt} <- ?ATTEMPTS
+                ],
+                ?assertEqual(
+                    {Marker, viewer},
+                    {Marker,
+                        shigoto_board_auth:role(#{
+                            auth_data => #{shigoto_board_read_only => Marker}
+                        })}
+                ),
+                [Event] = shigoto_board_test_log:events(),
+                ?assertEqual(
+                    {Marker, nomatch},
+                    {Marker,
+                        binary:match(
+                            iolist_to_binary(io_lib:format(~"~0tp", [Event])), ~"secret-marker"
+                        )}
+                )
+            end
+         || Hook <- [
+                fun(Answer) -> fun(_Req) -> Answer end end,
+                fun(Answer) -> fun(_Req, _Attempt) -> Answer end end
+            ],
+            Marker <- [~"secret-marker", "secret-marker", 1, 0, yes, undefined, null, ~"false"]
+        ],
+        Operator = {true, #{user => ~"ops", shigoto_board_read_only => false}},
+        meck:expect(shigoto_board_auth_hook, check, fun(_Req, _Attempt) -> Operator end),
+        [
+            ?assertEqual({Callback, Operator}, {Callback, shigoto_board_auth:Callback(#{})})
+         || {Callback, _Attempt} <- ?ATTEMPTS
+        ],
+        ?assertEqual(operator, shigoto_board_auth:role(#{auth_data => element(2, Operator)})),
+        ?assertEqual([], shigoto_board_test_log:events())
+    after
+        shigoto_board_test_log:stop(Log),
+        meck:unload(shigoto_board_auth_hook)
+    end.
+
 nothing_passes_without_a_hook() ->
     [
         begin
@@ -233,7 +299,6 @@ role_is_read_from_the_auth_data() ->
             #{},
             #{auth_data => #{}},
             #{auth_data => #{shigoto_board_read_only => false}},
-            #{auth_data => #{shigoto_board_read_only => ~"true"}},
             #{auth_data => shigoto_board_read_only},
             #{auth_data => [{shigoto_board_read_only, true}]},
             #{headers => #{~"shigoto_board_read_only" => ~"true"}}
@@ -246,7 +311,7 @@ a_client_is_the_hooks_key_or_the_peer_address() ->
         ?assertEqual({Req, Client}, {Req, shigoto_board_auth:client(Req)})
      || {Req, Client} <- [
             {#{auth_data => #{shigoto_board_client => ~"u1"}, peer => Peer}, {key, ~"u1"}},
-            {#{auth_data => #{shigoto_board_client => 42}}, {key, 42}},
+            {#{auth_data => #{shigoto_board_client => ops}}, {key, ops}},
             {#{auth_data => #{user => ~"u1"}, peer => Peer}, {peer, {192, 0, 2, 7}}},
             {#{auth_data => ~"u1", peer => Peer}, {peer, {192, 0, 2, 7}}},
             {#{peer => {{0, 0, 0, 0, 0, 0, 0, 1}, 4000}}, {peer, {0, 0, 0, 0, 0, 0, 0, 1}}},
@@ -258,6 +323,44 @@ a_client_is_the_hooks_key_or_the_peer_address() ->
             {#{peer => undefined}, unknown}
         ]
     ].
+
+a_client_is_a_name_of_bounded_size() ->
+    Peer = {{192, 0, 2, 7}, 50123},
+    Log = shigoto_board_test_log:start(),
+    try
+        Longest = binary:copy(~"u", 255),
+        ?assertEqual(
+            {key, Longest},
+            shigoto_board_auth:client(#{auth_data => #{shigoto_board_client => Longest}})
+        ),
+        ?assertEqual([], shigoto_board_test_log:events()),
+        shigoto_board_auth:forget_warnings(),
+        [
+            ?assertEqual(
+                {Key, {peer, {192, 0, 2, 7}}},
+                {Key,
+                    shigoto_board_auth:client(#{
+                        auth_data => #{shigoto_board_client => Key}, peer => Peer
+                    })}
+            )
+         || Key <- [42, {user, 7}, "u1", #{id => 1}, binary:copy(~"u", 256), ~"", 1.5]
+        ],
+        ?assertEqual(
+            unknown, shigoto_board_auth:client(#{auth_data => #{shigoto_board_client => 42}})
+        ),
+        ?assertMatch(
+            [
+                #{
+                    level := warning,
+                    msg := ~"shigoto_board_auth_data_invalid",
+                    key := shigoto_board_client
+                }
+            ],
+            shigoto_board_test_log:events()
+        )
+    after
+        shigoto_board_test_log:stop(Log)
+    end.
 
 %% ---------------------------------------------------------------------------
 %% mounted in Nova
