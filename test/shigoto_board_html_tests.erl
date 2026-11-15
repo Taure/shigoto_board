@@ -131,7 +131,7 @@ jobs_render_filter_and_actions_test() ->
     B = render(shigoto_board_html:jobs_html(jobs(), filters())),
     ?assert(has(B, ~"filter-bar")),
     ?assert(has(B, ~"<form")),
-    ?assert(has(B, ~"/jobs/7/retry")),
+    ?assertNot(has(B, ~"/jobs/7/retry")),
     ?assert(has(B, ~"/jobs/7/cancel")),
     %% retryable state pre-selected in the filter dropdown
     ?assert(has(B, ~"value=\"retryable\" selected")),
@@ -194,6 +194,27 @@ the_last_page_has_no_next_test() ->
     ?assert(has(Last, ~"<button class=\"btn btn-sm\" disabled>Next</button>")),
     ?assert(has(Last, ~"/jobs?page=399\">Previous</a>")),
     ?assertNot(has(Last, ~"page=401")).
+
+the_buttons_are_the_ones_shigoto_acts_on_test_() ->
+    Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
+    [
+        {binary_to_list(State), fun() ->
+            B = render(shigoto_board_html:jobs_html([#{id => 7, state => State}], Filters)),
+            ?assertEqual({retry, Retry}, {retry, has(B, ~"/jobs/7/retry")}),
+            ?assertEqual({retry, Retry}, {retry, has(B, ~">Retry</button>")}),
+            ?assertEqual({cancel, Cancel}, {cancel, has(B, ~"/jobs/7/cancel")}),
+            ?assertEqual({cancel, Cancel}, {cancel, has(B, ~">Cancel</button>")})
+        end}
+     || {State, Retry, Cancel} <- [
+            {~"available", false, true},
+            {~"executing", false, true},
+            {~"retryable", false, true},
+            {~"discarded", true, false},
+            {~"cancelled", true, false},
+            {~"completed", false, false},
+            {~"something_else", false, false}
+        ]
+    ].
 
 a_viewer_gets_no_buttons_test_() ->
     Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},

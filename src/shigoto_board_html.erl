@@ -733,15 +733,13 @@ job_rows(P, Job0, Now, FilterQs, Role) ->
         detail_row(Sig, Job, length(for_operator(Role, [actions])) + 7)
     ].
 
-job_actions(P, State, IdBin, FilterQs) when State =:= ~"retryable"; State =:= ~"discarded" ->
-    Retry = action_button(~"btn-green", ~"Retry", P, IdBin, ~"retry", FilterQs),
-    case State of
-        ~"retryable" ->
-            [Retry, ~" ", action_button(~"btn-red", ~"Cancel", P, IdBin, ~"cancel", FilterQs)];
-        _ ->
-            Retry
-    end;
-job_actions(P, State, IdBin, FilterQs) when State =:= ~"available"; State =:= ~"executing" ->
+%% The buttons Shigoto has something to do for: it retries a job that was
+%% discarded or cancelled, and cancels one that has not finished.
+job_actions(P, State, IdBin, FilterQs) when State =:= ~"discarded"; State =:= ~"cancelled" ->
+    action_button(~"btn-green", ~"Retry", P, IdBin, ~"retry", FilterQs);
+job_actions(P, State, IdBin, FilterQs) when
+    State =:= ~"available"; State =:= ~"executing"; State =:= ~"retryable"
+->
     action_button(~"btn-red", ~"Cancel", P, IdBin, ~"cancel", FilterQs);
 job_actions(_P, _State, _IdBin, _FilterQs) ->
     ~"".

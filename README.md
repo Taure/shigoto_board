@@ -277,6 +277,8 @@ from the board's own routes, never from a CDN.
   something other than Shigoto wrote them and no queue will claim them.
 - **Workers** - Per-worker statistics
 - **Jobs** - Searchable job list with filter, pagination, expandable detail, retry/cancel.
+  A job has the button Shigoto can act on: Retry when it is discarded or
+  cancelled, Cancel while it is available, executing or retryable.
   The error history tells a failed attempt from a job Shigoto put back because
   the node could not run it (worker not loaded, a resilience gate that did not
   answer): a put-back is listed with its reason and is not counted as an error.
