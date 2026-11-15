@@ -93,8 +93,28 @@ ciphertext_is_never_shown() ->
         #{args := ~"[encrypted]", meta := ~"[encrypted]"},
         ?M:job(#{args => Ciphertext, meta => Ciphertext})
     ),
-    Nested = ?M:job(#{args => #{~"payload" => json:decode(Ciphertext), ~"n" => [~"enc:AAAA"]}}),
-    ?assertEqual(#{~"payload" => ~"[encrypted]", ~"n" => [~"[encrypted]"]}, maps:get(args, Nested)).
+    Frames = #{~"payload" => json:decode(Ciphertext), ~"n" => [~"enc:AAAA", ~"enc:v2:AAAA"]},
+    Masked = #{~"payload" => ~"[encrypted]", ~"n" => [~"[encrypted]", ~"[encrypted]"]},
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            ?assertMatch(
+                {Setting, #{args := ~"[encrypted]", meta := ~"[encrypted]"}},
+                {Setting, ?M:job(#{args => Ciphertext, meta => ~"\"enc:v2:AAAA\""})}
+            ),
+            ?assertEqual({Setting, Masked}, {Setting, maps:get(args, ?M:job(#{args => Frames}))}),
+            ?assertEqual(
+                {Setting, Masked},
+                {Setting, json:decode(maps:get(meta, ?M:job(#{meta => json(Frames)})))}
+            )
+        end
+     || Setting <- [[~"password"], [], {shigoto_board_test_redact, as_is}]
+    ],
+    Job = #{id => 7, worker => ~"w", state => ~"available", args => Ciphertext, meta => Ciphertext},
+    Page = iolist_to_binary(shigoto_board_html:jobs_html([Job], #{page => 1})),
+    ?assertEqual(nomatch, binary:match(Page, ~"enc:")),
+    ?assertEqual(2, length(binary:matches(Page, ~"[encrypted]"))),
+    ?assertEqual(~"[encrypted]", maps:get(args, ?M:job(#{args => ~"enc:AAAA"}))).
 
 everything_is_hidden_while_encryption_is_on() ->
     application:set_env(shigoto, encryption_key, crypto:strong_rand_bytes(32)),

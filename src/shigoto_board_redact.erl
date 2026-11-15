@@ -21,7 +21,8 @@ Independently of that setting:
 
 - the `meta` keys Shigoto keeps for itself, those that start with `_shigoto`
   (`_shigoto_deps`, `_shigoto_carrier`), are not shown, also not by a hook;
-- a value Shigoto has encrypted is shown as `[encrypted]`, never as ciphertext;
+- a value Shigoto has encrypted is shown as `[encrypted]`, never as
+  ciphertext, also when a hook returns it;
 - while Shigoto has an encryption key configured the host has declared job
   arguments sensitive, so `args` and `meta` are shown as `[encrypted]` and
   error text as `[redacted]` (it is stored unencrypted and can quote the
@@ -41,7 +42,7 @@ under an unremarkable key is shown. Use `all` or a hook when that matters.
 -doc "The job as the board may show it.".
 -spec job(map()) -> map().
 job(Job) ->
-    without_own_keys(redacted(Job)).
+    without_own_keys(without_frames(redacted(Job))).
 
 -spec redacted(map()) -> map().
 redacted(Job) ->
@@ -61,6 +62,45 @@ redacted(Job) ->
                 false -> masked(Job, Keys)
             end
     end.
+
+%% A frame is ciphertext whoever decided what is shown, at any depth of `args`
+%% and `meta`, as JSON text or decoded.
+-spec without_frames(map()) -> map().
+without_frames(Job) ->
+    maps:merge(
+        Job,
+        #{
+            Field => unframed(Value)
+         || Field := Value <- maps:with([args, meta], Job)
+        }
+    ).
+
+-spec unframed(term()) -> term().
+unframed(<<"enc:", _/binary>>) ->
+    ?ENCRYPTED;
+unframed(Text) when is_binary(Text) ->
+    try json:decode(Text) of
+        Decoded ->
+            case frames_masked(Decoded) of
+                Decoded -> Text;
+                ?ENCRYPTED -> ?ENCRYPTED;
+                Masked -> iolist_to_binary(json:encode(Masked))
+            end
+    catch
+        _:_ -> Text
+    end;
+unframed(Value) ->
+    frames_masked(Value).
+
+-spec frames_masked(term()) -> term().
+frames_masked(Map) when is_map(Map) ->
+    #{Key => frames_masked(Value) || Key := Value <- Map};
+frames_masked(List) when is_list(List) ->
+    [frames_masked(Value) || Value <- List];
+frames_masked(<<"enc:", _/binary>>) ->
+    ?ENCRYPTED;
+frames_masked(Other) ->
+    Other.
 
 %% Shigoto keeps what it needs itself in `meta`, under keys that start with
 %% `_shigoto`: the ids a job waits for, the context a propagator carries.
@@ -134,8 +174,6 @@ document(Value, Keys, Pattern) when is_map(Value) ->
     values(Value, Keys, Pattern);
 document(Value, Keys, Pattern) when is_binary(Value) ->
     try json:decode(Value) of
-        <<"enc:", _/binary>> ->
-            ?ENCRYPTED;
         Decoded ->
             iolist_to_binary(json:encode(values(Decoded, Keys, Pattern), fun json:encode_value/2))
     catch
@@ -149,8 +187,6 @@ values(Map, Keys, Pattern) when is_map(Map) ->
     #{Key => entry(Key, Value, Keys, Pattern) || Key := Value <- Map};
 values(List, Keys, Pattern) when is_list(List) ->
     [values(Value, Keys, Pattern) || Value <- List];
-values(<<"enc:", _/binary>>, _Keys, _Pattern) ->
-    ?ENCRYPTED;
 values(Text, _Keys, Pattern) when is_binary(Text) ->
     text(Text, Pattern);
 values(Other, _Keys, _Pattern) ->

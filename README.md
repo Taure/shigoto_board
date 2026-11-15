@@ -164,7 +164,8 @@ decides what is masked:
 
 Independently of `redact`, the meta keys Shigoto keeps for itself (those that
 start with `_shigoto`, such as `_shigoto_deps` and `_shigoto_carrier`) are never
-shown, and a value Shigoto encrypted is shown as `[encrypted]`.
+shown, and a value Shigoto encrypted is shown as `[encrypted]`, also when a
+hook returns it.
 While Shigoto has an encryption key configured, args and meta are shown as
 `[encrypted]` and error text as `[redacted]` for every job, because errors are
 stored unencrypted and can quote the decrypted arguments. Use a
