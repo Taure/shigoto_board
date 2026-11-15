@@ -8,9 +8,15 @@ Add to your `rebar.config`:
 
 ```erlang
 {deps, [
-    {shigoto_board, {git, "https://github.com/Taure/shigoto_board.git", {branch, "main"}}}
+    {shigoto_board, {git, "https://github.com/Taure/shigoto_board.git", {tag, "vX.Y.Z"}}}
 ]}.
 ```
+
+<!-- Release: replace vX.Y.Z above with the first tag, and A.B.C below with
+     the Shigoto release the database suite passes against. -->
+
+The board needs Shigoto A.B.C or later. See [CHANGELOG.md](CHANGELOG.md) for
+what changes for a host when upgrading.
 
 ## Configuration
 
@@ -41,7 +47,30 @@ Mount the board as a Nova app and configure it in `sys.config`:
 | `redact` | key list, see [Redaction](#redaction) | What of a job's args, meta and errors is masked. |
 | `redrive_all_max` | `100` | How many discarded jobs one confirmed "Redrive all" puts back, newest first. At most `1000`. |
 | `confirm_secret` | random per node | Key for the "Redrive all" confirmation, a binary of at least 32 bytes. Set it, the same on every node, when several nodes serve the board behind one address. |
-| `trusted_origins` | `[]` | Extra origins accepted for actions. See [Actions and CSRF](#actions-and-csrf). |
+| `trusted_origins` | `[]` | Extra origins accepted for actions, each a lower-case binary `http://host[:port]` or `https://host[:port]`. See [Actions and CSRF](#actions-and-csrf). |
+
+An option that is set to a value the board cannot use is not replaced by its
+default: the board refuses to start
+(`{shigoto_board_refusing_to_start, {invalid_option, Option, Expected}}`) and
+to mount (`{shigoto_board_refusing_to_mount, {invalid_option, Option, Expected}}`),
+and logs `shigoto_board_refusing_to_start` or `shigoto_board_refusing_to_mount`
+with the option and what was expected, never the value. What is accepted:
+
+| Key | Accepted |
+| --- | --- |
+| `prefix` | a binary or a string that is empty or starts with `/`, does not end in `/` and holds no space or control character |
+| `refresh_ms`, `stream_lifetime_ms` | an integer above 0 |
+| `max_streams`, `max_streams_per_client` | an integer from 0 |
+| `max_page` | an integer from 1 to 100000 |
+| `redrive_all_max` | an integer from 1 to 1000 |
+| `confirm_secret` | a binary of at least 32 bytes (a string is refused) |
+| `trusted_origins` | a list of binaries as above (strings are refused) |
+| `redact` | a list of atoms and non-empty binaries, `all`, or `{Module, Function}` exported with one argument |
+
+These are fixed and not options: a page of jobs holds 25, a "Redrive all"
+confirmation lasts 60 seconds, an open stream asks the auth hook again every
+30 seconds, and the lengths values are cut to are listed under
+[Redaction](#redaction).
 
 ## Security
 
@@ -74,7 +103,9 @@ A checklist for the host. Each point is explained in the section it names.
    to decide for itself goes by the method: every action is a `POST`, every
    page, stream and asset a `GET`, so anything that is not a `GET` is an
    action. Do not go by the path: the prefix is a setting and a path can be
-   written in more than one way. See [Viewing and acting](#viewing-and-acting).
+   written in more than one way. The marker is the atom `true` or `false`:
+   with anything else the request is refused. See
+   [Viewing and acting](#viewing-and-acting).
 3. **The board is served over HTTPS.** The pages hold job data, a basic-auth
    hook sends its credentials with every request, the CSRF cookie is `Secure`
    only over HTTPS, and browsers leave out `Sec-Fetch-Site` over plain HTTP.
@@ -96,6 +127,8 @@ A checklist for the host. Each point is explained in the section it names.
    (`shigoto_board_client`) or `max_streams_per_client` is raised, and
    `trusted_origins` lists the public origin if the proxy rewrites `Host` and
    the board is reached over plain HTTP. See [Live streams](#live-streams).
+   The listener keeps a finite `send_timeout` (ranch's default is 30 seconds):
+   it is what ends a stream whose client has stopped reading.
 9. **With several nodes behind one address** `confirm_secret` is set, the same
    on each.
 
@@ -191,6 +224,14 @@ read-only: its pages and live streams come without the action buttons, and
 every action it sends is answered `403`, whatever the hook answered for it.
 A `secure` override on the `nova_apps` entry can mark a request the same way.
 
+The marker is the atom `true` or `false`. A hook that answers anything else
+under that key, `~"true"` from a decoded token or `1` from a config file, has
+not said what it meant, so the request is refused with `403`, for viewing as
+well, and `shigoto_board_auth_data_invalid` is logged as a warning with the
+key and the path, never the value. The same event is logged, once per node,
+for a `shigoto_board_client` that is not an atom or a binary of 1 to 255
+bytes; such a client is counted by its peer address.
+
 ```erlang
 -module(my_app_board_auth).
 -export([by_role/2]).
@@ -210,9 +251,15 @@ Here an operator may do everything, support may look and retry single jobs
 (the other buttons are shown and answer `403`), and an auditor gets the
 read-only board.
 
-The callback runs when a request arrives. A live stream is therefore checked
-when it opens and again each time it reconnects, at the latest every
-`stream_lifetime_ms`.
+`retry_job` and `redrive_job` are the same thing to Shigoto: both put a job
+back that is discarded or cancelled. A hook that allows `retry_job` and
+refuses `redrive_job` still lets its user redrive any discarded job by its id.
+
+The callback runs when a request arrives, and again for a live stream while
+it is open, see [Live streams](#live-streams).
+
+The examples read the role from `nova_session`. The attributes of Nova's
+`session_id` cookie are the host's to set; the board does not rely on them.
 
 ### Live streams
 
@@ -232,6 +279,20 @@ or raise `max_streams_per_client` to `max_streams`. The board does not read
 A stream is sent its next frame when the one before is written to the client.
 A client that reads slowly holds one frame and misses the ticks in between; it
 does not make the board queue frames for it.
+
+An open stream asks the auth hook about itself again every 30 seconds, and
+right after any action on the board, with the attempt `view` and the request
+it was opened with. It ends when the hook no longer lets it through, when the
+hook raises, or when the answer has changed between operator and viewer; the
+browser then opens it again and gets what it is now allowed. So a hook that
+looks its user up, in a session store or a table, takes a login away from an
+open stream within 30 seconds. A hook that only checks what the request
+carried, such as a basic-auth header, answers the same until the stream is
+opened again, at the latest after `stream_lifetime_ms`. Nothing is asked again
+with `{auth, none}`.
+
+The lifetime is checked between frames. A client that stops reading is ended
+by the listener's `send_timeout`, so keep that finite.
 
 ### Actions and CSRF
 
@@ -264,10 +325,15 @@ with how many discarded jobs it is about and a button to confirm. Only a
 request carrying that confirmation redrives, and it redrives at most that many
 jobs, newest first, never more than `redrive_all_max` and none that is newer
 than the ones asked about. With more discarded jobs than that, ask again for
-the next batch. A confirmation is valid for 60 seconds, for the browser that
-asked and on the node that issued it; see `confirm_secret` for a board served
-by several nodes. If Shigoto fails on a job the board stops there and says how
-many it had redriven.
+the next batch. A confirmation is valid for 60 seconds, once, for the browser
+that asked (and the client the auth hook named, when it names one) and on the
+node that issued it; see `confirm_secret` for a board served by several nodes.
+It covers exactly the jobs the question was about, each with the number of
+runs it had then: if one of them has run since, or another job has been
+discarded among them, nothing is redriven and the board asks again. A
+confirmation sent a second time is answered with a notice and changes
+nothing. If Shigoto fails on a job the board stops there and says how many it
+had redriven. The answer counts the jobs that are no longer discarded.
 
 When Shigoto refuses an action or fails while doing it, the page says so in a
 notice above the tables, for example `Could not retry job 42: the database
@@ -409,9 +475,11 @@ and check with `rebar3 tree` that it gets cowboy 2.21.0 or later.
 `rebar3 eunit` needs nothing else: Shigoto is mocked.
 
 `rebar3 ct` runs the board over HTTP against Shigoto on PostgreSQL, every
-page, every live stream and every action, and with an encryption key set
+page, every live stream and every action. With an encryption key set it
 checks that nothing Shigoto encrypts reaches a page, a stream or the answer to
-an action. It needs the database of `docker-compose.yml`:
+an action, also on a node that does not have the key. It needs Shigoto A.B.C
+or later, which is newer than what `rebar.lock` holds until the release, and
+the database of `docker-compose.yml`:
 
 ```sh
 docker compose up -d --wait
