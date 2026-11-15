@@ -292,6 +292,11 @@ While Shigoto refuses one of its own settings (it raises
 `{shigoto_config, {invalid, Setting, Value}}` where the setting is read), a page
 names the setting in place of its tables. The value is not shown.
 
+When Shigoto answers an error to what a page reads, typically because the
+database cannot be reached, the page says that it could not be read and why
+(an SQLSTATE or the tag of the error, as for actions) in place of its tables,
+and the live stream puts the tables back when the read works again.
+
 ## How it works
 
 Each page server-renders a first-paint snapshot, then a `data-init` SSE stream

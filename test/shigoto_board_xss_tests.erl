@@ -118,6 +118,7 @@ renderers() ->
         {"dlq", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")]) end},
         {"dlq, read-only", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")], viewer) end},
         {"notice", fun(X) -> ?HTML:notice_html([~"Could not pause queue ", X, ~"."]) end},
+        {"unread page", fun(X) -> ?HTML:unread_html([~"Shigoto answered ", X]) end},
         {"notice of what was done", fun(X) -> ?HTML:notice_html({info, [~"Redrove ", X]}) end},
         {"question", fun(X) ->
             ?HTML:notice_html(

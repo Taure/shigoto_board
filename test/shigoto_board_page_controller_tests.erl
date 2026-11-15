@@ -134,7 +134,7 @@ controller_test_() ->
         fun index_returns_full_page/0,
         fun jobs_uses_qs_filters/0,
         fun a_read_only_request_gets_pages_without_buttons/0,
-        fun page_inner_survives_dashboard_error/0,
+        fun a_dashboard_error_is_shown_not_empty_tables/0,
         fun dlq_queries_discarded_state/0,
         fun an_invalid_shigoto_setting_is_named_on_the_page/0
     ]}.
@@ -215,10 +215,54 @@ a_read_only_request_gets_pages_without_buttons() ->
         iolist_to_binary(?M:page_inner(dlq, undefined, operator))
     ).
 
-page_inner_survives_dashboard_error() ->
-    meck:expect(shigoto_dashboard, queue_stats, 0, {error, no_connection}),
-    Inner = iolist_to_binary(?M:page_inner(queues, undefined)),
-    ?assert(binary:match(Inner, ~"Queues") =/= nomatch).
+a_dashboard_error_is_shown_not_empty_tables() ->
+    Refused =
+        {error,
+            {pgsql_error, #{
+                code => ~"57P01", message => ~"terminating connection", detail => ~"card=4111"
+            }}},
+    Reads = [
+        {overview, undefined, job_counts, 0, {ok, #{}}},
+        {overview, undefined, queue_stats, 0, {ok, []}},
+        {overview, undefined, worker_stats, 0, {ok, []}},
+        {overview, undefined, stale_jobs, 0, {ok, []}},
+        {queues, undefined, queue_stats, 0, {ok, []}},
+        {workers, undefined, worker_stats, 0, {ok, []}},
+        {batches, undefined, batch_stats, 0, {ok, []}},
+        {failures, undefined, stale_jobs, 0, {ok, []}},
+        {dlq, undefined, search_jobs, 1, {ok, []}},
+        {jobs, #{}, search_jobs, 1, {ok, []}}
+    ],
+    [
+        begin
+            Working = iolist_to_binary(?M:page_inner(Page, Filters)),
+            ?assertEqual({Page, Read, nomatch}, {Page, Read, binary:match(Working, ~"could not")}),
+            meck:expect(shigoto_dashboard, Read, Arity, Answer),
+            Inner = iolist_to_binary(?M:page_inner(Page, Filters, Role)),
+            meck:expect(shigoto_dashboard, Read, Arity, Read0),
+            ?assertEqual(
+                {Page, Read, Role,
+                    <<"<div class=\"alert alert-red\">This page could not be read from Shigoto: ",
+                        Why/binary, ". It shows nothing until it can.</div>">>},
+                {Page, Read, Role, Inner}
+            )
+        end
+     || {Page, Filters, Read, Arity, Read0} <- Reads,
+        Role <- [operator, viewer],
+        {Answer, Why} <- [
+            {Refused, ~"the database refused it (SQLSTATE 57P01)"},
+            {{error, no_connection}, ~"Shigoto answered no_connection"},
+            {{error, {timeout, ~"<b>card=4111</b>"}}, ~"Shigoto answered timeout"},
+            {{error, ~"<b>card=4111</b>"}, ~"it failed for a reason the board does not know"},
+            {unexpected, ~"it failed for a reason the board does not know"},
+            {{ok, not_rows}, ~"it failed for a reason the board does not know"}
+        ]
+    ],
+    meck:expect(shigoto_dashboard, queue_stats, 0, Refused),
+    {status, 200, _Headers, Body, _Req} = ?M:queues(#{}),
+    ?assertNotEqual(nomatch, binary:match(Body, ~"could not be read from Shigoto")),
+    ?assertNotEqual(nomatch, binary:match(Body, ~"data-board-stream")),
+    ?assertEqual(nomatch, binary:match(Body, ~"4111")).
 
 dlq_queries_discarded_state() ->
     _ = iolist_to_binary(?M:page_inner(dlq, undefined)),

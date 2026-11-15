@@ -47,6 +47,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
     csp_headers/0,
     notice_html/1,
     invalid_setting_html/1,
+    unread_html/1,
     overview_html/4,
     queues_html/1,
     queues_html/2,
@@ -154,6 +155,18 @@ invalid_setting_html(Setting) ->
         ~"<div class=\"alert alert-red\">The Shigoto setting ",
         text(Setting),
         ~" is invalid. Nothing can be read from Shigoto until it is fixed.</div>"
+    ].
+
+-doc """
+The live region while Shigoto answers an error to what the page reads. `Why`
+is `shigoto_board_failure:why/1`.
+""".
+-spec unread_html(iodata()) -> iodata().
+unread_html(Why) ->
+    [
+        ~"<div class=\"alert alert-red\">This page could not be read from Shigoto: ",
+        esc(Why),
+        ~". It shows nothing until it can.</div>"
     ].
 
 stage(none, Inner) ->

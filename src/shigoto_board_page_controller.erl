@@ -88,7 +88,9 @@ Map a page to its freshly-gathered data, rendered to the live region inner for
 
 Shigoto raises `{shigoto_config, {invalid, Setting, Value}}` where it reads a
 setting it cannot use. The region then names the setting instead of the page
-failing.
+failing. When Shigoto answers `{error, Reason}` to a read, the region says that
+the page could not be read and why, as far as `m:shigoto_board_failure` keeps
+it, in place of tables that would look empty.
 """.
 -spec page_inner(atom(), term(), shigoto_board_auth:role()) -> iodata().
 page_inner(Page, Filters, Role) ->
@@ -96,7 +98,9 @@ page_inner(Page, Filters, Role) ->
         inner(Page, Filters, Role)
     catch
         error:{shigoto_config, {invalid, Setting, _Value}} when is_atom(Setting) ->
-            shigoto_board_html:invalid_setting_html(Setting)
+            shigoto_board_html:invalid_setting_html(Setting);
+        throw:{shigoto_board_unread, Failure} ->
+            shigoto_board_html:unread_html(shigoto_board_failure:why(Failure))
     end.
 
 -spec inner(atom(), term(), shigoto_board_auth:role()) -> iodata().
@@ -304,8 +308,15 @@ bin_field(Key, Filters) ->
         _ -> ~""
     end.
 
+-spec ok_list(term()) -> list().
 ok_list({ok, L}) when is_list(L) -> L;
-ok_list(_) -> [].
+ok_list(Other) -> unread(Other).
 
+-spec ok_map(term()) -> map().
 ok_map({ok, M}) when is_map(M) -> M;
-ok_map(_) -> #{}.
+ok_map(Other) -> unread(Other).
+
+%% Caught by `page_inner/3`: one read that failed is the whole region unread.
+-spec unread(term()) -> no_return().
+unread({error, Reason}) -> throw({shigoto_board_unread, shigoto_board_failure:reason(Reason)});
+unread(_Unexpected) -> throw({shigoto_board_unread, unknown}).

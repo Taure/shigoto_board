@@ -99,7 +99,7 @@ csrf_verified(Req, Action) ->
                         reason => Failure,
                         path => maps:get(path, Req, undefined)
                     }),
-                    oneshot([~"Nothing was done: ", why(Failure), ~"."])
+                    oneshot([~"Nothing was done: ", shigoto_board_failure:why(Failure), ~"."])
             end;
         {error, Reason} ->
             ?LOG_NOTICE(#{
@@ -172,7 +172,7 @@ redrive_discarded(#{through := Through, count := Count}) ->
     end.
 
 -spec redriven([pos_integer()], non_neg_integer()) ->
-    {non_neg_integer(), ok | {failed, failure()}}.
+    {non_neg_integer(), ok | {failed, shigoto_board_failure:failure()}}.
 redriven([], Done) ->
     {Done, ok};
 redriven([Id | Ids], Done) ->
@@ -181,17 +181,18 @@ redriven([Id | Ids], Done) ->
         {failed, Failure} -> {Done, {failed, Failure}}
     end.
 
--spec discarded_ids(pos_integer()) -> {ok, [pos_integer()]} | {failed, failure()}.
+-spec discarded_ids(pos_integer()) ->
+    {ok, [pos_integer()]} | {failed, shigoto_board_failure:failure()}.
 discarded_ids(Limit) ->
     try shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => Limit}) of
         {ok, Jobs} when is_list(Jobs) ->
             {ok, job_ids(Jobs)};
         {error, Reason} ->
-            {failed, failure(Reason)};
+            {failed, shigoto_board_failure:reason(Reason)};
         _Unexpected ->
             {failed, unknown}
     catch
-        _Class:Reason -> {failed, failure(Reason)}
+        _Class:Reason -> {failed, shigoto_board_failure:reason(Reason)}
     end.
 
 %% The first `Count` of `Ids` that are no greater than `Through`.
@@ -251,69 +252,33 @@ job_action(Req, Verb, Fun) ->
             {status, 400}
     end.
 
--type failure() ::
-    {sqlstate, binary()} | database | {setting, atom()} | {tag, atom()} | not_running | unknown.
-
 %% What came of asking Shigoto. Nothing it raises reaches Nova, and nothing of
-%% a reason but what `failure/1` keeps is logged or shown: a database error's
-%% message and detail can quote the row, and a raised reason can hold either.
--spec outcome(fun(() -> term())) -> ok | {failed, failure()}.
+%% a reason but what `shigoto_board_failure:reason/1` keeps is logged or shown.
+-spec outcome(fun(() -> term())) -> ok | {failed, shigoto_board_failure:failure()}.
 outcome(Call) ->
     try Call() of
         ok -> ok;
         {ok, _Done} -> ok;
-        {error, Reason} -> {failed, failure(Reason)};
+        {error, Reason} -> {failed, shigoto_board_failure:reason(Reason)};
         _Unexpected -> {failed, unknown}
     catch
-        _Class:Reason -> {failed, failure(Reason)}
+        _Class:Reason -> {failed, shigoto_board_failure:reason(Reason)}
     end.
 
--spec failure(term()) -> failure().
-failure({pgsql_error, #{code := <<Code:5/binary>>}}) ->
-    case <<<<C>> || <<C>> <= Code, (C >= $0 andalso C =< $9) orelse (C >= $A andalso C =< $Z)>> of
-        Code -> {sqlstate, Code};
-        _NotAnSqlstate -> database
-    end;
-failure({pgsql_error, Fields}) when is_map(Fields) ->
-    database;
-failure({shigoto_config, {invalid, Setting, _Value}}) when is_atom(Setting) ->
-    {setting, Setting};
-failure({shigoto_db, {Failed, _Reason}}) when is_atom(Failed) ->
-    {tag, Failed};
-failure({shigoto_db, Failed}) when is_atom(Failed) ->
-    {tag, Failed};
-failure(Reason) when is_atom(Reason) ->
-    {tag, Reason};
-failure(Reason) when is_tuple(Reason), tuple_size(Reason) > 0 ->
-    case element(1, Reason) of
-        Tag when is_atom(Tag) -> {tag, Tag};
-        _NoTag -> unknown
-    end;
-failure(_Reason) ->
-    unknown.
-
--spec notice(iodata(), ok | {failed, failure()}) -> none | iodata().
+-spec notice(iodata(), ok | {failed, shigoto_board_failure:failure()}) -> none | iodata().
 notice(_What, ok) ->
     none;
 notice(What, {failed, Failure}) ->
     failed_notice(What, Failure).
 
--spec failed_notice(iodata(), failure()) -> iodata().
+-spec failed_notice(iodata(), shigoto_board_failure:failure()) -> iodata().
 failed_notice(What, Failure) ->
     ?LOG_ERROR(#{
         msg => ~"shigoto_board_action_failed",
         action => iolist_to_binary(What),
         reason => Failure
     }),
-    [~"Could not ", What, ~": ", why(Failure), ~"."].
-
--spec why(failure()) -> iodata().
-why({sqlstate, Code}) -> [~"the database refused it (SQLSTATE ", Code, ~")"];
-why(database) -> ~"the database refused it";
-why({setting, Setting}) -> [~"the Shigoto setting ", atom_to_binary(Setting), ~" is invalid"];
-why({tag, Tag}) -> [~"Shigoto answered ", atom_to_binary(Tag)];
-why(not_running) -> ~"it is not running on this node";
-why(unknown) -> ~"it failed for a reason the board does not know".
+    [~"Could not ", What, ~": ", shigoto_board_failure:why(Failure), ~"."].
 
 %% The name arrives percent-encoded in a path segment and is only acted on
 %% when it is one of the queues Shigoto is configured to run.
