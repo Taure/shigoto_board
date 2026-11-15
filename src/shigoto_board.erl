@@ -10,11 +10,14 @@ Configuration of the board, read from the `shigoto_board` application env.
     max_streams/0,
     stream_lifetime_ms/0,
     auth/0,
+    redrive_all_max/0,
+    confirm_secret/0,
     trusted_origins/0,
     redact/0,
     queue_names/0
 ]).
 
+-define(CONFIRM_SECRET, {shigoto_board, confirm_secret}).
 -define(REDACT_KEYS, [
     ~"password", ~"passwd", ~"secret", ~"token", ~"authorization", ~"credential", ~"cookie", ~"key"
 ]).
@@ -57,8 +60,9 @@ stream_lifetime_ms() ->
 -doc """
 Who may use the board. There is no default: the host must set `auth` to
 
-- `{Module, Function}`, a Nova security callback `Module:Function(Req)` that is
-  put on every board route, or
+- `{Module, Function}`, a hook the board asks before every request, exported
+  as `Module:Function(Req, Attempt)` or `Module:Function(Req)`; see
+  `m:shigoto_board_auth` for what it is asked and what it may answer, or
 - `none`, the explicit opt-out for a board that is protected some other way.
 
 Anything else is an error and the router refuses to build its routes.
@@ -71,7 +75,8 @@ auth() ->
         {ok, {Module, Function}} when is_atom(Module), is_atom(Function) ->
             case
                 code:ensure_loaded(Module) =:= {module, Module} andalso
-                    erlang:function_exported(Module, Function, 1)
+                    (erlang:function_exported(Module, Function, 2) orelse
+                        erlang:function_exported(Module, Function, 1))
             of
                 true -> {ok, {Module, Function}};
                 false -> {error, {auth_callback_not_exported, {Module, Function, 1}}}
@@ -80,6 +85,38 @@ auth() ->
             {error, {invalid_auth, Other}};
         undefined ->
             {error, auth_not_configured}
+    end.
+
+-doc """
+How many discarded jobs one confirmed "Redrive all" puts back, newest first.
+Default 100, at most 1000.
+""".
+-spec redrive_all_max() -> pos_integer().
+redrive_all_max() ->
+    case application:get_env(shigoto_board, redrive_all_max, 100) of
+        N when is_integer(N), N >= 1, N =< 1000 -> N;
+        _ -> 100
+    end.
+
+-doc """
+The key confirmations are signed with; see `m:shigoto_board_confirm`. The
+`confirm_secret` env when it is a binary of at least 32 bytes, otherwise 32
+random bytes kept for as long as the node runs.
+""".
+-spec confirm_secret() -> binary().
+confirm_secret() ->
+    case application:get_env(shigoto_board, confirm_secret) of
+        {ok, Secret} when is_binary(Secret), byte_size(Secret) >= 32 ->
+            Secret;
+        _ ->
+            case persistent_term:get(?CONFIRM_SECRET, undefined) of
+                Secret when is_binary(Secret) ->
+                    Secret;
+                _ ->
+                    Secret = crypto:strong_rand_bytes(32),
+                    ok = persistent_term:put(?CONFIRM_SECRET, Secret),
+                    Secret
+            end
     end.
 
 -doc """

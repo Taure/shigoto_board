@@ -11,6 +11,7 @@ be the board's own constants.
 -define(POST_ACTION,
     ~"@post(el.dataset.boardAction, {headers: {'x-csrf-token': document.body.dataset.boardCsrf}})"
 ).
+-define(DISMISS, ~"el.closest('.alert').remove()").
 
 -define(TAGS, [
     ~"!DOCTYPE",
@@ -106,13 +107,24 @@ renderers() ->
             ?HTML:overview_html(counts(X), [queue(X)], [worker(X)], 3)
         end},
         {"queues", fun(X) -> ?HTML:queues_html([queue(X)]) end},
+        {"queues, read-only", fun(X) -> ?HTML:queues_html([queue(X)], viewer) end},
         {"workers", fun(X) -> ?HTML:workers_html([worker(X)]) end},
         {"jobs", fun(X) -> ?HTML:jobs_html(jobs(X), filters(X)) end},
+        {"jobs, read-only", fun(X) -> ?HTML:jobs_html(jobs(X), filters(X), viewer) end},
         {"batches", fun(X) -> ?HTML:batches_html([batch(X)]) end},
         {"cron", fun(X) -> ?HTML:cron_html([{X, X, X, X}, {X, X, lists, #{}}, X]) end},
         {"failures", fun(X) -> ?HTML:failures_html([job(X, ~"executing")]) end},
         {"dlq", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")]) end},
+        {"dlq, read-only", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")], viewer) end},
         {"notice", fun(X) -> ?HTML:notice_html([~"Could not pause queue ", X, ~"."]) end},
+        {"notice of what was done", fun(X) -> ?HTML:notice_html({info, [~"Redrove ", X]}) end},
+        {"question", fun(X) ->
+            ?HTML:notice_html(
+                {confirm, [~"Redrive ", X, ~"?"], X, [
+                    ~"/shigoto/dlq/redrive-all?confirm=", ?HTML:uri_encode(X), ~"&through=7"
+                ]}
+            )
+        end},
         {"page shell", fun(X) ->
             ?HTML:page(~"jobs", ~"/shigoto/sse/jobs?page=1", ?HTML:queues_html([queue(X)]), X)
         end},
@@ -239,7 +251,7 @@ check_attribute(Tag, {Name, Value}) ->
 check_value(_Tag, ~"data-init", Value) ->
     ?assertEqual(~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})", Value);
 check_value(~"button", ~"data-on:click", Value) ->
-    ?assertEqual(?POST_ACTION, Value);
+    ?assertEqual({Value, true}, {Value, lists:member(Value, [?POST_ACTION, ?DISMISS])});
 check_value(~"tr", ~"data-on:click", Value) ->
     ?assertEqual(match, re:run(Value, ~"^\\$_open_[0-9]+ = !\\$_open_[0-9]+$", [{capture, none}]));
 check_value(_Tag, ~"data-show", Value) ->

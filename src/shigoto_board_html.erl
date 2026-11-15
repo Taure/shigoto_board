@@ -11,6 +11,10 @@ Filters are a plain GET form and pagination is plain links. Only mutations
 (pause/resume/retry/cancel/redrive), row-expand and the stream use Datastar
 attributes.
 
+The pages that hold action buttons take a `t:shigoto_board_auth:role/0`: a
+`viewer` gets them without the buttons and their column. The arity without a
+role renders for an `operator`.
+
 ## Output safety
 
 Job rows are data an attacker may control (worker and queue names, args, tags,
@@ -45,14 +49,25 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
     invalid_setting_html/1,
     overview_html/4,
     queues_html/1,
+    queues_html/2,
     workers_html/1,
     jobs_html/2,
+    jobs_html/3,
     batches_html/1,
     cron_html/1,
     failures_html/1,
     dlq_html/1,
+    dlq_html/2,
     uri_encode/1
 ]).
+
+-type notice() ::
+    none
+    | iodata()
+    | {info, iodata()}
+    | {confirm, Question :: iodata(), Label :: iodata(), Url :: iodata()}.
+
+-export_type([notice/0]).
 
 -define(PAGE_SIZE, 25).
 -define(DOCUMENT_BYTES, 32768).
@@ -63,6 +78,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -define(POST_ACTION,
     ~"@post(el.dataset.boardAction, {headers: {'x-csrf-token': document.body.dataset.boardCsrf}})"
 ).
+-define(DISMISS, ~"el.closest('.alert').remove()").
 
 -define(NAV, [
     {~"", ~"Overview"},
@@ -109,12 +125,25 @@ page(Active, StreamPath, Inner, CsrfToken) ->
 
 -doc """
 The notice region, which sits above the live region and outside it, so a
-refresh tick does not wipe it. An action patches it with what it could not do,
-or with `none` to clear it.
+refresh tick does not wipe it. An action patches it with what it could not do
+(plain text), with what it did (`{info, Text}`), with a question whose button
+posts to `Url` (`{confirm, Question, Label, Url}`), or with `none` to clear it.
 """.
--spec notice_html(none | iodata()) -> iodata().
+-spec notice_html(notice()) -> iodata().
 notice_html(none) ->
     ~"<div id=\"notice\"></div>";
+notice_html({info, Text}) ->
+    [~"<div id=\"notice\"><div class=\"alert alert-blue\">", esc(Text), ~"</div></div>"];
+notice_html({confirm, Question, Label, Url}) ->
+    [
+        ~"<div id=\"notice\"><div class=\"alert alert-blue\">",
+        esc(Question),
+        ~" ",
+        post_button(~"btn-green", esc(Label), Url),
+        ~" <button class=\"btn btn-sm\" data-on:click=\"",
+        ?DISMISS,
+        ~"\">Do nothing</button></div></div>"
+    ];
 notice_html(Text) ->
     [~"<div id=\"notice\"><div class=\"alert alert-red\">", esc(Text), ~"</div></div>"].
 
@@ -253,31 +282,43 @@ overview_worker_row(W) ->
 %% queues
 %% ---------------------------------------------------------------------------
 
+-spec queues_html([map()]) -> iodata().
 queues_html(Queues) ->
+    queues_html(Queues, operator).
+
+-spec queues_html([map()], shigoto_board_auth:role()) -> iodata().
+queues_html(Queues, Role) ->
     P = shigoto_board:prefix(),
     [
         refresh_info(),
         card(
             ~"Queues",
             table(
-                [~"Queue", ~"Status", ~"Available", ~"Executing", ~"Retryable", ~"Actions"],
-                [~"", ~"", ~"text-right", ~"text-right", ~"text-right", ~""],
-                [queue_row(P, Q) || Q <- Queues]
+                [~"Queue", ~"Status", ~"Available", ~"Executing", ~"Retryable"] ++
+                    for_operator(Role, [~"Actions"]),
+                [~"", ~"", ~"text-right", ~"text-right", ~"text-right"] ++
+                    for_operator(Role, [~""]),
+                [queue_row(P, Q, Role) || Q <- Queues]
             )
         )
     ].
 
-queue_row(P, Q) ->
+-spec for_operator(shigoto_board_auth:role(), [Item]) -> [Item].
+for_operator(operator, Items) -> Items;
+for_operator(viewer, _Items) -> [].
+
+queue_row(P, Q, Role) ->
     QName = fmt(maps:get(queue, Q, ~"")),
     IsPaused = maps:get(is_paused, Q, false),
-    row([
-        {~"", [esc(QName), unknown_state_badge(Q)]},
-        {~"", status_badge(IsPaused)},
-        {~"text-right", text(maps:get(available, Q, 0))},
-        {~"text-right", text(maps:get(executing, Q, 0))},
-        {~"text-right", text(maps:get(retryable, Q, 0))},
-        {~"", queue_actions(P, QName)}
-    ]).
+    row(
+        [
+            {~"", [esc(QName), unknown_state_badge(Q)]},
+            {~"", status_badge(IsPaused)},
+            {~"text-right", text(maps:get(available, Q, 0))},
+            {~"text-right", text(maps:get(executing, Q, 0))},
+            {~"text-right", text(maps:get(retryable, Q, 0))}
+        ] ++ for_operator(Role, [{~"", queue_actions(P, QName)}])
+    ).
 
 %% Shigoto counts rows whose state is none of its own under `other`. No queue
 %% claims such a row, and the state filter cannot select it.
@@ -483,40 +524,52 @@ stale_row(J) ->
 %% dead-letter (discarded jobs + redrive)
 %% ---------------------------------------------------------------------------
 
-dlq_html([]) ->
-    [refresh_info(), card(~"Dead-Letter", ~"<p class=\"empty\">No discarded jobs</p>")];
+-spec dlq_html([map()]) -> iodata().
 dlq_html(Jobs) ->
+    dlq_html(Jobs, operator).
+
+-spec dlq_html([map()], shigoto_board_auth:role()) -> iodata().
+dlq_html([], _Role) ->
+    [refresh_info(), card(~"Dead-Letter", ~"<p class=\"empty\">No discarded jobs</p>")];
+dlq_html(Jobs, Role) ->
     P = shigoto_board:prefix(),
     N = length(Jobs),
-    Title = [~"Dead-Letter ", count_badge(~"badge-red", N), ~" ", redrive_all_button(P)],
+    Title = [
+        ~"Dead-Letter ",
+        count_badge(~"badge-red", N),
+        for_operator(Role, [~" ", redrive_all_button(P)])
+    ],
     [
         refresh_info(),
         card(
             Title,
             table(
-                [~"ID", ~"Worker", ~"Queue", ~"Attempt", ~"Last Error", ~"Discarded", ~"Actions"],
-                [~"mono", ~"mono", ~"", ~"text-right", ~"", ~"text-dim", ~""],
-                [dlq_row(P, J) || J <- Jobs]
+                [~"ID", ~"Worker", ~"Queue", ~"Attempt", ~"Last Error", ~"Discarded"] ++
+                    for_operator(Role, [~"Actions"]),
+                [~"mono", ~"mono", ~"", ~"text-right", ~"", ~"text-dim"] ++
+                    for_operator(Role, [~""]),
+                [dlq_row(P, J, Role) || J <- Jobs]
             )
         )
     ].
 
-dlq_row(P, J0) ->
+dlq_row(P, J0, Role) ->
     J = shigoto_board_redact:job(J0),
     IdBin = integer_to_binary(count(maps:get(id, J, 0))),
-    row([
-        {~"mono", IdBin},
-        {~"mono", text(maps:get(worker, J, ~"unknown"))},
-        {~"", text(maps:get(queue, J, ~"default"))},
-        {~"text-right", [
-            text(maps:get(attempt, J, 0)),
-            ~"/",
-            text(maps:get(max_attempts, J, 3))
-        ]},
-        {~"", last_error(maps:get(errors, J, []))},
-        {~"text-dim", timestamp(maps:get(discarded_at, J, undefined))},
-        {~"", redrive_button(P, IdBin)}
-    ]).
+    row(
+        [
+            {~"mono", IdBin},
+            {~"mono", text(maps:get(worker, J, ~"unknown"))},
+            {~"", text(maps:get(queue, J, ~"default"))},
+            {~"text-right", [
+                text(maps:get(attempt, J, 0)),
+                ~"/",
+                text(maps:get(max_attempts, J, 3))
+            ]},
+            {~"", last_error(maps:get(errors, J, []))},
+            {~"text-dim", timestamp(maps:get(discarded_at, J, undefined))}
+        ] ++ for_operator(Role, [{~"", redrive_button(P, IdBin)}])
+    ).
 
 redrive_button(P, IdBin) ->
     post_button(~"btn-green", ~"Redrive", [P, ~"/dlq/", IdBin, ~"/redrive"]).
@@ -547,7 +600,12 @@ last_error(Errors) ->
 %% jobs
 %% ---------------------------------------------------------------------------
 
+-spec jobs_html([map()], map()) -> iodata().
 jobs_html(Jobs, Filters) ->
+    jobs_html(Jobs, Filters, operator).
+
+-spec jobs_html([map()], map(), shigoto_board_auth:role()) -> iodata().
+jobs_html(Jobs, Filters, Role) ->
     P = shigoto_board:prefix(),
     Page = maps:get(page, Filters, 1),
     HasNext = length(Jobs) =:= ?PAGE_SIZE,
@@ -559,7 +617,7 @@ jobs_html(Jobs, Filters) ->
         card(
             [~"Jobs ", count_badge(~"badge-blue", [~"Page ", integer_to_binary(Page)])],
             [
-                jobs_table(P, Jobs, ActionQs),
+                jobs_table(P, Jobs, ActionQs, Role),
                 pagination(P, Page, HasNext, FilterQs)
             ]
         )
@@ -625,18 +683,20 @@ state_option(Current, Value, Label) ->
         end,
     [~"<option value=\"", Value, ~"\"", Sel, ~">", Label, ~"</option>"].
 
-jobs_table(_P, [], _FilterQs) ->
+jobs_table(_P, [], _FilterQs, _Role) ->
     ~"<p class=\"empty\">No jobs match the current filters</p>";
-jobs_table(P, Jobs, FilterQs) ->
+jobs_table(P, Jobs, FilterQs, Role) ->
     Now = erlang:universaltime(),
     [
         ~"<table><thead><tr><th></th><th>ID</th><th>Worker</th><th>Queue</th><th>State</th>",
-        ~"<th class=\"text-right\">Attempt</th><th>Inserted</th><th>Actions</th></tr></thead><tbody>",
-        [job_rows(P, Job, Now, FilterQs) || Job <- Jobs],
+        ~"<th class=\"text-right\">Attempt</th><th>Inserted</th>",
+        for_operator(Role, [~"<th>Actions</th>"]),
+        ~"</tr></thead><tbody>",
+        [job_rows(P, Job, Now, FilterQs, Role) || Job <- Jobs],
         ~"</tbody></table>"
     ].
 
-job_rows(P, Job0, Now, FilterQs) ->
+job_rows(P, Job0, Now, FilterQs, Role) ->
     Job = shigoto_board_redact:job(Job0),
     IdBin = integer_to_binary(count(maps:get(id, Job, 0))),
     Sig = [~"$_open_", IdBin],
@@ -658,10 +718,13 @@ job_rows(P, Job0, Now, FilterQs) ->
             text(maps:get(max_attempts, Job, 3))
         ]),
         td(~"text-dim", time_ago(maps:get(inserted_at, Job, undefined), Now)),
-        ~"<td class=\"actions-cell\">",
-        job_actions(P, JobState, IdBin, FilterQs),
-        ~"</td></tr>",
-        detail_row(Sig, Job)
+        for_operator(Role, [
+            ~"<td class=\"actions-cell\">",
+            job_actions(P, JobState, IdBin, FilterQs),
+            ~"</td>"
+        ]),
+        ~"</tr>",
+        detail_row(Sig, Job, length(for_operator(Role, [actions])) + 7)
     ].
 
 job_actions(P, State, IdBin, FilterQs) when State =:= ~"retryable"; State =:= ~"discarded" ->
@@ -680,14 +743,16 @@ job_actions(_P, _State, _IdBin, _FilterQs) ->
 action_button(Cls, Label, P, IdBin, Action, FilterQs) ->
     post_button(Cls, Label, [P, ~"/jobs/", IdBin, ~"/", Action, FilterQs]).
 
-detail_row(Sig, Job) ->
+detail_row(Sig, Job, Columns) ->
     Args = shigoto_board_text:cut(fmt_json(maps:get(args, Job, ~"{}")), ?DOCUMENT_BYTES),
     Meta = shigoto_board_text:cut(fmt_json(maps:get(meta, Job, ~"{}")), ?DOCUMENT_BYTES),
     Errors = format_errors(maps:get(errors, Job, [])),
     [
         ~"<tr class=\"detail-row\" data-show=\"",
         Sig,
-        ~"\"><td colspan=\"8\"><div class=\"detail-grid\">",
+        ~"\"><td colspan=\"",
+        integer_to_binary(Columns),
+        ~"\"><div class=\"detail-grid\">",
         detail_section(~"Args", [~"<pre class=\"detail-pre\">", esc(Args), ~"</pre>"]),
         detail_section(~"Timestamps", [
             detail_kv(~"Inserted", timestamp(maps:get(inserted_at, Job, undefined))),

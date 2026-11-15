@@ -13,7 +13,8 @@ runs. See novaframework/nova#387.
 
 The stream does no rendering of its own. Per-connection state (the jobs
 filter/page) rides as query params on the stream URL and becomes the view it
-subscribes to, so viewers of the same slice share one render.
+subscribes to, together with the `t:shigoto_board_auth:role/0` of the request,
+so viewers of the same slice with the same role share one render.
 
 A stream ends after `stream_lifetime_ms`, whatever the client does. The page
 opens it with Datastar's `retry: 'always'`, so the browser reconnects and the
@@ -44,7 +45,7 @@ stream(Req) ->
     case ?PAGES of
         #{Name := Page} ->
             case filters(Page, Req) of
-                {ok, Filters} -> subscribe({Page, Filters});
+                {ok, Filters} -> subscribe({Page, Filters, shigoto_board_auth:role(Req)});
                 {error, control_character} -> {status, 400}
             end;
         _ ->

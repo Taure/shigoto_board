@@ -83,6 +83,7 @@ controller_test_() ->
     {foreach, fun setup/0, fun cleanup/1, [
         fun index_returns_full_page/0,
         fun jobs_uses_qs_filters/0,
+        fun a_read_only_request_gets_pages_without_buttons/0,
         fun page_inner_survives_dashboard_error/0,
         fun dlq_queries_discarded_state/0,
         fun an_invalid_shigoto_setting_is_named_on_the_page/0
@@ -140,6 +141,28 @@ jobs_uses_qs_filters() ->
             end,
             History
         )
+    ).
+
+a_read_only_request_gets_pages_without_buttons() ->
+    ReadOnly = #{auth_data => #{user => ~"vera", shigoto_board_read_only => true}},
+    meck:expect(shigoto_dashboard, search_jobs, 1, {ok, [#{id => 1, state => ~"discarded"}]}),
+    [
+        begin
+            {status, 200, _, Viewer, _} = ?M:Page(ReadOnly#{qs => ~""}),
+            {status, 200, _, Operator, _} = ?M:Page(#{qs => ~"", auth_data => #{user => ~"olive"}}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Viewer, ~"data-board-action")}),
+            ?assertNotEqual({Page, nomatch}, {Page, binary:match(Operator, ~"data-board-action")}),
+            ?assertNotEqual({Page, nomatch}, {Page, binary:match(Viewer, ~"data-board-stream")})
+        end
+     || Page <- [queues, jobs, dlq]
+    ],
+    ?assertEqual(
+        iolist_to_binary(?M:page_inner(dlq, undefined)),
+        iolist_to_binary(?M:page_inner(dlq, undefined, operator))
+    ),
+    ?assertNotEqual(
+        iolist_to_binary(?M:page_inner(dlq, undefined, viewer)),
+        iolist_to_binary(?M:page_inner(dlq, undefined, operator))
     ).
 
 page_inner_survives_dashboard_error() ->

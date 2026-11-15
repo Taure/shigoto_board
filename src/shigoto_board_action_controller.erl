@@ -16,7 +16,15 @@ that is safe to show: an SQLSTATE, the name of an invalid setting or the tag
 of the reason, never its values. The same is logged as
 `shigoto_board_action_failed`. A successful action clears the notice.
 
-Nothing from the request is trusted. Every action first passes
+"Redrive all" is done in two requests. The first changes nothing: it answers
+with a question that says how many jobs it is about, and a button that carries
+a confirmation (`m:shigoto_board_confirm`). The second, with that confirmation,
+puts back at most that many discarded jobs, newest first and never more than
+`redrive_all_max`, one `shigoto:retry/2` each, and says how many. It stops at
+the first job Shigoto fails on.
+
+Nothing from the request is trusted. A request the host's auth hook marked
+read-only is answered 403 (`shigoto_board_auth:role/1`). Every action then passes
 `shigoto_board_csrf:verify/1` (403 otherwise); then a queue name must be one of
 the queues Shigoto is configured to run (404), a job id must be a positive
 integer and no name or value of the query string may hold a control character
@@ -44,12 +52,15 @@ redrive(Req) ->
 
 redrive_all(Req) ->
     verified(Req, fun() ->
-        Notice = notice(
-            ~"redrive the discarded jobs",
-            outcome(fun() ->
-                shigoto:retry_by(shigoto_config:pool(), #{state => ~"discarded"})
-            end)
-        ),
+        Notice =
+            case shigoto_board_confirm:check(Req, cowboy_req:parse_qs(Req)) of
+                none ->
+                    redrive_question(Req);
+                {confirmed, Scope} ->
+                    redrive_discarded(Scope);
+                refused ->
+                    ~"Nothing was redriven: that confirmation is no longer valid. Ask again."
+            end,
         oneshot(Notice, shigoto_board_page_controller:page_inner(dlq, undefined))
     end).
 
@@ -58,6 +69,18 @@ redrive_all(Req) ->
 %% ---------------------------------------------------------------------------
 
 verified(Req, Action) ->
+    case shigoto_board_auth:role(Req) of
+        operator ->
+            csrf_verified(Req, Action);
+        viewer ->
+            ?LOG_NOTICE(#{
+                msg => ~"shigoto_board_read_only_rejected",
+                path => maps:get(path, Req, undefined)
+            }),
+            {status, 403}
+    end.
+
+csrf_verified(Req, Action) ->
     case shigoto_board_csrf:verify(Req) of
         ok ->
             try
@@ -80,6 +103,106 @@ verified(Req, Action) ->
             }),
             {status, 403}
     end.
+
+-spec redrive_question(map()) -> shigoto_board_html:notice().
+redrive_question(Req) ->
+    Max = shigoto_board:redrive_all_max(),
+    case discarded_ids(Max + 1) of
+        {ok, []} ->
+            {info, ~"There are no discarded jobs to redrive."};
+        {ok, Ids = [Through | _]} ->
+            Count = min(length(Ids), Max),
+            Jobs = [integer_to_binary(Count), ~" discarded job(s)"],
+            Question =
+                case length(Ids) > Max of
+                    true ->
+                        [
+                            ~"There are more than ",
+                            integer_to_binary(Max),
+                            ~" discarded jobs and one confirmation redrives at most that many. Redrive the newest ",
+                            Jobs,
+                            ~"?"
+                        ];
+                    false ->
+                        [~"Redrive ", Jobs, ~"?"]
+                end,
+            Url = [
+                shigoto_board:prefix(),
+                ~"/dlq/redrive-all?",
+                shigoto_board_confirm:issue(Req, #{through => Through, count => Count})
+            ],
+            {confirm, Question, [~"Redrive ", Jobs], Url};
+        {failed, Failure} ->
+            failed_notice(~"read the discarded jobs", Failure)
+    end.
+
+-spec redrive_discarded(shigoto_board_confirm:scope()) -> shigoto_board_html:notice().
+redrive_discarded(#{through := Through, count := Count}) ->
+    Max = shigoto_board:redrive_all_max(),
+    case discarded_ids(Max) of
+        {ok, Found} ->
+            Ids = covered(Through, min(Count, Max), Found),
+            case redriven(Ids, 0) of
+                {0, ok} when Found =:= [] ->
+                    {info, ~"There were no discarded jobs left to redrive."};
+                {0, ok} ->
+                    ~"Nothing was redriven: the discarded jobs are not the ones you were asked about any more. Ask again.";
+                {Done, ok} ->
+                    {info, [~"Redrove ", integer_to_binary(Done), ~" discarded job(s)."]};
+                {Done, {failed, Failure}} ->
+                    failed_notice(
+                        [
+                            ~"redrive more than ",
+                            integer_to_binary(Done),
+                            ~" of ",
+                            integer_to_binary(length(Ids)),
+                            ~" discarded job(s)"
+                        ],
+                        Failure
+                    )
+            end;
+        {failed, Failure} ->
+            failed_notice(~"read the discarded jobs", Failure)
+    end.
+
+-spec redriven([pos_integer()], non_neg_integer()) ->
+    {non_neg_integer(), ok | {failed, failure()}}.
+redriven([], Done) ->
+    {Done, ok};
+redriven([Id | Ids], Done) ->
+    case outcome(fun() -> shigoto:retry(shigoto_config:pool(), Id) end) of
+        ok -> redriven(Ids, Done + 1);
+        {failed, Failure} -> {Done, {failed, Failure}}
+    end.
+
+-spec discarded_ids(pos_integer()) -> {ok, [pos_integer()]} | {failed, failure()}.
+discarded_ids(Limit) ->
+    try shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => Limit}) of
+        {ok, Jobs} when is_list(Jobs) ->
+            {ok, job_ids(Jobs)};
+        {error, Reason} ->
+            {failed, failure(Reason)};
+        _Unexpected ->
+            {failed, unknown}
+    catch
+        _Class:Reason -> {failed, failure(Reason)}
+    end.
+
+%% The first `Count` of `Ids` that are no greater than `Through`.
+-spec covered(pos_integer(), non_neg_integer(), [pos_integer()]) -> [pos_integer()].
+covered(_Through, 0, _Ids) ->
+    [];
+covered(_Through, _Count, []) ->
+    [];
+covered(Through, Count, [Id | Ids]) when Id =< Through ->
+    [Id | covered(Through, Count - 1, Ids)];
+covered(Through, Count, [_Newer | Ids]) ->
+    covered(Through, Count, Ids).
+
+-spec job_ids([term()]) -> [pos_integer()].
+job_ids([#{id := Id} | Jobs]) when is_integer(Id), Id > 0 -> [Id | job_ids(Jobs)];
+job_ids([_NoId | Jobs]) -> job_ids(Jobs);
+job_ids([]) -> [].
 
 redrive_job(Req) ->
     case job_id(Req) of
@@ -167,6 +290,10 @@ failure(_Reason) ->
 notice(_What, ok) ->
     none;
 notice(What, {failed, Failure}) ->
+    failed_notice(What, Failure).
+
+-spec failed_notice(iodata(), failure()) -> iodata().
+failed_notice(What, Failure) ->
     ?LOG_ERROR(#{
         msg => ~"shigoto_board_action_failed",
         action => iolist_to_binary(What),

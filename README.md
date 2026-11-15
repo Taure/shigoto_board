@@ -37,17 +37,20 @@ Mount the board as a Nova app and configure it in `sys.config`:
 | `max_streams` | `50` | Live streams open at once, over all viewers. Further streams get `503`; the page still renders, it just does not update. |
 | `stream_lifetime_ms` | `300000` | How long one live stream stays open before the browser reconnects and is authenticated again. |
 | `redact` | key list, see [Redaction](#redaction) | What of a job's args, meta and errors is masked. |
+| `redrive_all_max` | `100` | How many discarded jobs one confirmed "Redrive all" puts back, newest first. At most `1000`. |
+| `confirm_secret` | random per node | Key for the "Redrive all" confirmation, a binary of at least 32 bytes. Set it, the same on every node, when several nodes serve the board behind one address. |
 | `trusted_origins` | `[]` | Extra origins accepted for actions. See [Actions and CSRF](#actions-and-csrf). |
 
 ## Security
 
 ### Who the board is for
 
-Anyone who can reach the board can pause and resume queues, retry, cancel and
-redrive jobs, and read job arguments, metadata and error text. Treat it as an
-operator tool: put it behind authentication and give access only to people who
-are allowed to do those things in production. The board itself has no users,
-roles or read-only mode.
+Anyone the `auth` hook lets through can read job arguments, metadata and error
+text, and, unless the hook says otherwise, pause and resume queues and retry,
+cancel and redrive jobs. Treat it as an operator tool: put it behind
+authentication and give access only to people who are allowed to do those
+things in production. The board has no users of its own: who may look and who
+may act is decided by the hook, see [Viewing and acting](#viewing-and-acting).
 
 Data shown on the board comes from the job table. Worker and queue names, args,
 tags and error text are treated as untrusted: all output is escaped and nothing
@@ -58,18 +61,18 @@ from a job is ever part of a script expression.
 The board can pause queues and retry, cancel or redrive jobs, so it does not
 mount until the host has decided who may reach it. `auth` must be one of:
 
-- `{Module, Function}` - a Nova security callback (the `security` value of a
-  route group). The board puts `fun Module:Function/1` on its route group, so Nova calls it before every
-  page, stream, action and asset request. It returns `true` or
-  `{true, AuthData}` to let the request through, or `{false, Status, Headers}`
-  / `{redirect, Path}` to stop it.
+- `{Module, Function}` - a hook the board calls before every page, stream,
+  action and asset request, exported as `Module:Function(Req)` or
+  `Module:Function(Req, Attempt)`. It returns what a Nova security callback
+  returns: `true` or `{true, AuthData}` to let the request through, or
+  `{false, Status, Headers}` / `{redirect, Path}` to stop it.
 - `none` - the explicit opt-out, for a board that is already protected some
   other way (a private listener, an authenticating reverse proxy). The board
   logs a warning when it mounts like this.
 
 With `auth` missing or set to anything else, building the routes fails with
-`{shigoto_board_refusing_to_mount, Reason}` and Nova does not start. A callback
-that is not an exported `Module:Function/1` is rejected the same way.
+`{shigoto_board_refusing_to_mount, Reason}` and Nova does not start. A hook
+that is not exported with one or two arguments is rejected the same way.
 
 A complete callback using HTTP basic auth:
 
@@ -108,9 +111,45 @@ operators_only(Req) ->
 
 Nova's own `secure` option on the `nova_apps` entry
 (`{shigoto_board, #{secure => fun my_auth:check/1}}`) takes precedence over the
-board's callback, and `auth` must still be set. That includes
-`secure => false`: it turns the board's callback off, so never set it for this
-app.
+board's hook, and `auth` must still be set. That includes
+`secure => false`: it turns the hook off, so never set it for this
+app. A `secure` callback is called with the request only, for every route.
+
+### Viewing and acting
+
+A hook with one argument is not told what a request is about to do, so
+whoever it lets through can do everything. Two things let a host tell people
+who may look from people who may act.
+
+A hook with two arguments is told the attempt: `view` for a page, a live
+stream or an asset, and `{action, Action}` for a request that changes
+something, where `Action` is `pause_queue`, `resume_queue`, `retry_job`,
+`cancel_job`, `redrive_job` or `redrive_all`.
+
+A hook of either arity can answer `{true, AuthData}` with
+`shigoto_board_read_only => true` in the `AuthData` map. That request is
+read-only: its pages and live streams come without the action buttons, and
+every action it sends is answered `403`, whatever the hook answered for it.
+A `secure` override on the `nova_apps` entry can mark a request the same way.
+
+```erlang
+-module(my_app_board_auth).
+-export([by_role/2]).
+
+by_role(Req, Attempt) ->
+    case {nova_session:get(Req, ~"role"), Attempt} of
+        {{ok, ~"operator"}, _} -> true;
+        {{ok, ~"support"}, {action, retry_job}} -> true;
+        {{ok, ~"support"}, {action, _}} -> {false, 403, #{}};
+        {{ok, ~"support"}, view} -> true;
+        {{ok, ~"auditor"}, _} -> {true, #{shigoto_board_read_only => true}};
+        _ -> {redirect, "/login"}
+    end.
+```
+
+Here an operator may do everything, support may look and retry single jobs
+(the other buttons are shown and answer `403`), and an auditor gets the
+read-only board.
 
 The callback runs when a request arrives. A live stream is therefore checked
 when it opens and again each time it reconnects, at the latest every
@@ -141,6 +180,16 @@ list the public origin:
 
 A queue name in an action must be one of the queues Shigoto is configured with
 and a job id must be a positive integer.
+
+"Redrive all" takes two requests. The first changes nothing: the board answers
+with how many discarded jobs it is about and a button to confirm. Only a
+request carrying that confirmation redrives, and it redrives at most that many
+jobs, newest first, never more than `redrive_all_max` and none that is newer
+than the ones asked about. With more discarded jobs than that, ask again for
+the next batch. A confirmation is valid for 60 seconds, for the browser that
+asked and on the node that issued it; see `confirm_secret` for a board served
+by several nodes. If Shigoto fails on a job the board stops there and says how
+many it had redriven.
 
 When Shigoto refuses an action or fails while doing it, the page says so in a
 notice above the tables, for example `Could not retry job 42: the database
@@ -205,7 +254,8 @@ expressions at runtime; inline scripts stay blocked. The stylesheet and
 - **Batches** - Active batch monitoring
 - **Cron** - Configured cron entries
 - **Failures** - Stale (zombie) jobs with heartbeat detail
-- **Dead-Letter** - Discarded jobs with per-job and bulk redrive (retry)
+- **Dead-Letter** - Discarded jobs with per-job redrive (retry) and a confirmed,
+  bounded "Redrive all"
 
 While Shigoto refuses one of its own settings (it raises
 `{shigoto_config, {invalid, Setting, Value}}` where the setting is read), a page

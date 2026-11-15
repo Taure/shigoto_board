@@ -11,7 +11,14 @@ action_test_() ->
         fun cancel_calls_shigoto/0,
         fun bad_job_id_is_rejected/0,
         fun redrive_retries_single_job/0,
-        fun redrive_all_retries_by_discarded_state/0,
+        fun redrive_all_asks_before_it_does_anything/0,
+        fun redrive_all_confirmed_retries_each_job/0,
+        fun redrive_all_is_bounded/0,
+        fun redrive_all_does_what_was_confirmed/0,
+        fun redrive_all_stops_at_the_first_failure/0,
+        fun redrive_all_with_nothing_discarded_says_so/0,
+        fun a_confirmation_that_does_not_hold_changes_nothing/0,
+        fun a_read_only_request_never_reaches_shigoto/0,
         fun redrive_bad_job_id_is_rejected/0,
         fun unknown_queue_is_rejected/0,
         fun queue_name_is_percent_decoded/0,
@@ -36,7 +43,6 @@ setup() ->
     meck:expect(shigoto, resume_queue, 1, ok),
     meck:expect(shigoto, retry, 2, ok),
     meck:expect(shigoto, cancel, 2, ok),
-    meck:expect(shigoto, retry_by, 2, {ok, 0}),
     meck:new(shigoto_config, [non_strict]),
     meck:expect(shigoto_config, pool, 0, my_pool),
     meck:expect(shigoto_config, queues, 0, [{~"default", 10}, {~"mailers", 5}]),
@@ -50,6 +56,8 @@ setup() ->
 
 cleanup(_) ->
     meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
+    application:unset_env(shigoto_board, redrive_all_max),
+    application:unset_env(shigoto_board, confirm_secret),
     application:unset_env(shigoto_board, prefix).
 
 req(Bindings, Qs) ->
@@ -95,12 +103,191 @@ redrive_retries_single_job() ->
     ?assertEqual(my_pool, meck:capture(first, shigoto, retry, ['_', '_'], 1)),
     ?assertEqual(11, meck:capture(first, shigoto, retry, ['_', '_'], 2)).
 
-redrive_all_retries_by_discarded_state() ->
-    {status, 200, _, _} = ?M:redrive_all(req(#{}, ~"")),
-    ?assertEqual(my_pool, meck:capture(first, shigoto, retry_by, ['_', '_'], 1)),
+redrive_all_asks_before_it_does_anything() ->
+    discarded([9, 7, 4]),
+    Response = ?M:redrive_all(req(#{}, ~"")),
+    [Notice] = notices(Response),
+    ?assertMatch(
+        <<"<div class=\"alert alert-blue\">Redrive 3 discarded job(s)? <button ", _/binary>>,
+        Notice
+    ),
+    ?assertMatch(
+        <<"/shigoto/dlq/redrive-all?confirm=", _:43/binary, "&through=9&count=3&expires=",
+            _/binary>>,
+        confirm_url(Response)
+    ),
     ?assertEqual(
-        #{state => ~"discarded"}, meck:capture(first, shigoto, retry_by, ['_', '_'], 2)
-    ).
+        #{state => ~"discarded", limit => 101},
+        meck:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
+    ),
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+redrive_all_confirmed_retries_each_job() ->
+    discarded([9, 7, 4]),
+    Response = ?M:redrive_all(confirmed(?M:redrive_all(req(#{}, ~"")))),
+    ?assertEqual(
+        [~"<div class=\"alert alert-blue\">Redrove 3 discarded job(s).</div>"],
+        notices(Response)
+    ),
+    ?assertEqual([[my_pool, 9], [my_pool, 7], [my_pool, 4]], retried()).
+
+redrive_all_is_bounded() ->
+    application:set_env(shigoto_board, redrive_all_max, 2),
+    discarded([9, 7, 4]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    [Notice] = notices(Asked),
+    ?assertMatch(
+        <<"<div class=\"alert alert-blue\">There are more than 2 discarded jobs and one ",
+            "confirmation redrives at most that many. Redrive the newest 2 discarded job(s)? ",
+            _/binary>>,
+        Notice
+    ),
+    ?assertEqual(
+        #{state => ~"discarded", limit => 3},
+        meck:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
+    ),
+    {status, 200, _, _} = ?M:redrive_all(confirmed(Asked)),
+    ?assert(meck:called(shigoto_dashboard, search_jobs, [#{state => ~"discarded", limit => 2}])),
+    ?assertEqual([[my_pool, 9], [my_pool, 7]], retried()),
+    [
+        begin
+            application:set_env(shigoto_board, redrive_all_max, Invalid),
+            ?assertEqual({Invalid, 100}, {Invalid, shigoto_board:redrive_all_max()})
+        end
+     || Invalid <- [0, -1, 1001, all, infinity, ~"5", 2.0]
+    ].
+
+redrive_all_does_what_was_confirmed() ->
+    discarded([9, 7]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    discarded([15, 12, 9, 8, 7, 4]),
+    ?assertEqual(
+        [~"<div class=\"alert alert-blue\">Redrove 2 discarded job(s).</div>"],
+        notices(?M:redrive_all(confirmed(Asked)))
+    ),
+    ?assertEqual([[my_pool, 9], [my_pool, 8]], retried()),
+    application:set_env(shigoto_board, redrive_all_max, 1),
+    meck:reset(shigoto),
+    ?assertMatch(
+        [
+            <<"<div class=\"alert alert-red\">Nothing was redriven: the discarded jobs are not ",
+                _/binary>>
+        ],
+        notices(?M:redrive_all(confirmed(Asked)))
+    ),
+    ?assertEqual([], retried()).
+
+redrive_all_stops_at_the_first_failure() ->
+    discarded([9, 7, 4]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    meck:expect(shigoto, retry, fun
+        (_Pool, 9) -> ok;
+        (_Pool, _Id) -> {error, {pgsql_error, #{code => ~"57014", detail => ~"card=4111"}}}
+    end),
+    ?assertEqual(
+        [
+            ~"<div class=\"alert alert-red\">Could not redrive more than 1 of 3 discarded job(s): the database refused it (SQLSTATE 57014).</div>"
+        ],
+        notices(?M:redrive_all(confirmed(Asked)))
+    ),
+    ?assertEqual([[my_pool, 9], [my_pool, 7]], retried()).
+
+redrive_all_with_nothing_discarded_says_so() ->
+    ?assertEqual(
+        [~"<div class=\"alert alert-blue\">There are no discarded jobs to redrive.</div>"],
+        notices(?M:redrive_all(req(#{}, ~"")))
+    ),
+    discarded([9]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    discarded([]),
+    ?assertEqual(
+        [~"<div class=\"alert alert-blue\">There were no discarded jobs left to redrive.</div>"],
+        notices(?M:redrive_all(confirmed(Asked)))
+    ),
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+a_confirmation_that_does_not_hold_changes_nothing() ->
+    discarded([9, 7, 4]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    #{qs := Qs} = Confirmed = confirmed(Asked),
+    [Mac, Through, Count, Expires] = [
+        Value
+     || {_Name, <<Value/binary>>} <- cow_qs:parse_qs(Qs)
+    ],
+    Flipped = <<(binary:first(Mac) bxor 1), (binary:part(Mac, 1, 42))/binary>>,
+    Past = integer_to_binary(erlang:system_time(second) - 1),
+    Expired = shigoto_board_confirm:issue(
+        Confirmed, #{through => 9, count => 3}, binary_to_integer(Past)
+    ),
+    OtherBrowser = maps:update_with(
+        headers,
+        fun(Headers) ->
+            Token = binary:copy(~"u", 43),
+            Headers#{
+                ~"cookie" => <<"shigoto_board_csrf=", Token/binary>>, ~"x-csrf-token" => Token
+            }
+        end,
+        Confirmed
+    ),
+    Refused = [
+        Confirmed#{qs := qs(Flipped, Through, Count, Expires)},
+        Confirmed#{qs := qs(Mac, ~"99", Count, Expires)},
+        Confirmed#{qs := qs(Mac, Through, ~"100", Expires)},
+        Confirmed#{
+            qs := qs(Mac, Through, Count, integer_to_binary(binary_to_integer(Expires) + 60))
+        },
+        Confirmed#{qs := qs(~"", Through, Count, Expires)},
+        Confirmed#{qs := qs(binary:copy(~"A", 43), Through, Count, Expires)},
+        Confirmed#{qs := qs(Mac, ~"0", Count, Expires)},
+        Confirmed#{qs := qs(Mac, Through, ~"x", Expires)},
+        Confirmed#{qs := <<"confirm=", Mac/binary>>},
+        Confirmed#{qs := ~"confirm"},
+        Confirmed#{qs := Expired},
+        OtherBrowser
+    ],
+    [
+        ?assertEqual(
+            {maps:get(qs, Req), [
+                ~"<div class=\"alert alert-red\">Nothing was redriven: that confirmation is no longer valid. Ask again.</div>"
+            ]},
+            {maps:get(qs, Req), notices(?M:redrive_all(Req))}
+        )
+     || Req <- Refused
+    ],
+    application:set_env(shigoto_board, confirm_secret, binary:copy(~"k", 32)),
+    ?assertMatch(
+        [<<"<div class=\"alert alert-red\">Nothing was redriven", _/binary>>],
+        notices(?M:redrive_all(Confirmed))
+    ),
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    application:unset_env(shigoto_board, confirm_secret),
+    {status, 200, _, _} = ?M:redrive_all(Confirmed),
+    ?assertEqual(3, meck:num_calls(shigoto, retry, '_')).
+
+a_read_only_request_never_reaches_shigoto() ->
+    discarded([9, 7, 4]),
+    Confirmed = confirmed(?M:redrive_all(req(#{}, ~""))),
+    [
+        ?assertEqual(
+            {Action, {status, 403}},
+            {Action, ?M:Action(Req#{auth_data => #{shigoto_board_read_only => true}})}
+        )
+     || {Action, Req} <- [{redrive_all, Confirmed} | actions()]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    [
+        ?assertMatch(
+            {AuthData, {status, 200, _, _}},
+            {AuthData, ?M:cancel((req(#{~"id" => ~"7"}, ~""))#{auth_data => AuthData})}
+        )
+     || AuthData <- [
+            #{shigoto_board_read_only => false},
+            #{user => ~"ops"},
+            ~"ops",
+            shigoto_board_read_only,
+            [{shigoto_board_read_only, true}]
+        ]
+    ].
 
 redrive_bad_job_id_is_rejected() ->
     ?assertEqual({status, 400}, ?M:redrive(req(#{~"id" => ~"nope"}, ~""))),
@@ -192,7 +379,7 @@ unverified_request_never_reaches_shigoto() ->
 a_successful_action_clears_the_notice() ->
     [
         ?assertEqual({Action, [~""]}, {Action, notices(?M:Action(Req))})
-     || {Action, Req} <- actions()
+     || {Action, Req} <- actions(), Action =/= redrive_all
     ].
 
 a_refused_statement_is_reported_without_its_text() ->
@@ -207,7 +394,6 @@ a_refused_statement_is_reported_without_its_text() ->
             }}},
     meck:expect(shigoto, retry, 2, Refused),
     meck:expect(shigoto, cancel, 2, Refused),
-    meck:expect(shigoto, retry_by, 2, Refused),
     ?assertEqual(
         [
             ~"<div class=\"alert alert-red\">Could not retry job 42: the database refused it (SQLSTATE 23514).</div>"
@@ -226,11 +412,27 @@ a_refused_statement_is_reported_without_its_text() ->
         ],
         notices(?M:redrive(req(#{~"id" => ~"11"}, ~"")))
     ),
-    {status, 200, _, Body} = ?M:redrive_all(req(#{}, ~"")),
-    ?assertNotEqual(nomatch, binary:match(Body, ~"Could not redrive the discarded jobs: ")),
+    discarded([9, 7]),
+    Asked = ?M:redrive_all(req(#{}, ~"")),
+    {status, 200, _, Redriven} = ?M:redrive_all(confirmed(Asked)),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(
+            Redriven,
+            ~"Could not redrive more than 0 of 2 discarded job(s): the database refused it (SQLSTATE 23514)."
+        )
+    ),
+    meck:expect(shigoto_dashboard, search_jobs, 1, Refused),
+    Unread = [
+        ~"<div class=\"alert alert-red\">Could not read the discarded jobs: the database refused it (SQLSTATE 23514).</div>"
+    ],
+    ?assertEqual(Unread, notices(?M:redrive_all(req(#{}, ~"")))),
+    ?assertEqual(Unread, notices(?M:redrive_all(confirmed(Asked)))),
+    {status, 200, _, Asking} = ?M:redrive_all(req(#{}, ~"")),
     [
         ?assertEqual({Leaked, nomatch}, {Leaked, binary:match(Body, Leaked)})
-     || Leaked <- [~"4111", ~"Failing row", ~"violates", ~"shigoto_jobs_check"]
+     || Body <- [Redriven, Asking],
+        Leaked <- [~"4111", ~"Failing row", ~"violates", ~"shigoto_jobs_check"]
     ].
 
 an_error_is_reported_by_its_tag_only() ->
@@ -357,15 +559,41 @@ an_invalid_queues_setting_is_named() ->
     meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
     ?assertEqual({status, 404}, ?M:pause_queue(req(#{~"queue" => ~"%zz"}, ~""))).
 
+%% The `redrive_all` here is the confirmed request, the one that acts.
 actions() ->
+    discarded([9, 7, 4]),
+    Confirmed = confirmed(?M:redrive_all(req(#{}, ~""))),
     [
         {pause_queue, req(#{~"queue" => ~"default"}, ~"")},
         {resume_queue, req(#{~"queue" => ~"default"}, ~"")},
         {retry, req(#{~"id" => ~"42"}, ~"")},
         {cancel, req(#{~"id" => ~"7"}, ~"")},
         {redrive, req(#{~"id" => ~"11"}, ~"")},
-        {redrive_all, req(#{}, ~"")}
+        {redrive_all, Confirmed}
     ].
+
+discarded(Ids) ->
+    meck:expect(shigoto_dashboard, search_jobs, fun(#{limit := Limit}) ->
+        {ok, [#{id => Id, state => ~"discarded"} || Id <- lists:sublist(Ids, Limit)]}
+    end).
+
+retried() ->
+    [Args || {_Pid, {shigoto, retry, Args}, _Result} <- meck:history(shigoto)].
+
+%% The request the confirm button of a "Redrive all" answer sends.
+confirmed(Asked) ->
+    <<"/shigoto/dlq/redrive-all?", Qs/binary>> = confirm_url(Asked),
+    req(#{}, Qs).
+
+confirm_url({status, 200, _Headers, Body}) ->
+    {match, [<<Url/binary>>]} = re:run(Body, ~"data-board-action=\"([^\"]*)\"", [
+        {capture, [1], binary}
+    ]),
+    binary:replace(Url, ~"&amp;", ~"&", [global]).
+
+qs(Mac, Through, Count, Expires) ->
+    <<"confirm=", Mac/binary, "&through=", Through/binary, "&count=", Count/binary, "&expires=",
+        Expires/binary>>.
 
 %% What the response patches into the notice region, one entry per patch.
 notices({status, 200, _Headers, Body}) ->

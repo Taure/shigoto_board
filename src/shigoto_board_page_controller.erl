@@ -4,9 +4,12 @@ Nova controllers for the board pages.
 
 Each page server-renders the full shell (`shigoto_board_html:page/4`) with a
 first-paint snapshot and a `data-init` stream path; the stream
-(`shigoto_board_sse`) then repaints the live region. `page_inner/2` is the
+(`shigoto_board_sse`) then repaints the live region. `page_inner/3` is the
 single place that maps a page to its data + HTML, so the first paint and the
 live patches always agree. Cron is a static page (no stream).
+
+A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
+`viewer` gets it without the action buttons.
 """.
 
 -export([
@@ -19,6 +22,7 @@ live patches always agree. Cron is a static page (no stream).
     failures/1,
     dlq/1,
     page_inner/2,
+    page_inner/3,
     page_atom/1,
     filters_from_qs/1,
     has_control_character/1
@@ -36,80 +40,89 @@ live patches always agree. Cron is a static page (no stream).
 %% ---------------------------------------------------------------------------
 
 index(Req) ->
-    full(Req, ~"", stream_path(~"overview"), page_inner(overview, undefined)).
+    full(Req, ~"", stream_path(~"overview"), inner_for(Req, overview, undefined)).
 
 queues(Req) ->
-    full(Req, ~"queues", stream_path(~"queues"), page_inner(queues, undefined)).
+    full(Req, ~"queues", stream_path(~"queues"), inner_for(Req, queues, undefined)).
 
 workers(Req) ->
-    full(Req, ~"workers", stream_path(~"workers"), page_inner(workers, undefined)).
+    full(Req, ~"workers", stream_path(~"workers"), inner_for(Req, workers, undefined)).
 
 batches(Req) ->
-    full(Req, ~"batches", stream_path(~"batches"), page_inner(batches, undefined)).
+    full(Req, ~"batches", stream_path(~"batches"), inner_for(Req, batches, undefined)).
 
 failures(Req) ->
-    full(Req, ~"failures", stream_path(~"failures"), page_inner(failures, undefined)).
+    full(Req, ~"failures", stream_path(~"failures"), inner_for(Req, failures, undefined)).
 
 dlq(Req) ->
-    full(Req, ~"dlq", stream_path(~"dlq"), page_inner(dlq, undefined)).
+    full(Req, ~"dlq", stream_path(~"dlq"), inner_for(Req, dlq, undefined)).
 
 cron(Req) ->
     %% Static page - cron entries are config, not runtime state.
-    full(Req, ~"cron", none, page_inner(cron, undefined)).
+    full(Req, ~"cron", none, inner_for(Req, cron, undefined)).
 
 jobs(Req) ->
     case filters_from_qs(cowboy_req:parse_qs(Req)) of
         {ok, Filters} ->
-            full(Req, ~"jobs", jobs_stream_path(Filters), page_inner(jobs, Filters));
+            full(Req, ~"jobs", jobs_stream_path(Filters), inner_for(Req, jobs, Filters));
         {error, control_character} ->
             {status, 400}
     end.
+
+inner_for(Req, Page, Filters) ->
+    page_inner(Page, Filters, shigoto_board_auth:role(Req)).
 
 %% ---------------------------------------------------------------------------
 %% shared render dispatch
 %% ---------------------------------------------------------------------------
 
+-doc "`page_inner/3` for an `operator`.".
+-spec page_inner(atom(), term()) -> iodata().
+page_inner(Page, Filters) ->
+    page_inner(Page, Filters, operator).
+
 -doc """
-Map a page to its freshly-gathered data, rendered to the live region inner.
+Map a page to its freshly-gathered data, rendered to the live region inner for
+`Role`.
 
 Shigoto raises `{shigoto_config, {invalid, Setting, Value}}` where it reads a
 setting it cannot use. The region then names the setting instead of the page
 failing.
 """.
--spec page_inner(atom(), term()) -> iodata().
-page_inner(Page, Filters) ->
+-spec page_inner(atom(), term(), shigoto_board_auth:role()) -> iodata().
+page_inner(Page, Filters, Role) ->
     try
-        inner(Page, Filters)
+        inner(Page, Filters, Role)
     catch
         error:{shigoto_config, {invalid, Setting, _Value}} when is_atom(Setting) ->
             shigoto_board_html:invalid_setting_html(Setting)
     end.
 
--spec inner(atom(), term()) -> iodata().
-inner(overview, _) ->
+-spec inner(atom(), term(), shigoto_board_auth:role()) -> iodata().
+inner(overview, _, _) ->
     Counts = ok_map(shigoto_dashboard:job_counts()),
     Queues = ok_list(shigoto_dashboard:queue_stats()),
     Workers = ok_list(shigoto_dashboard:worker_stats()),
     Stale = ok_list(shigoto_dashboard:stale_jobs()),
     shigoto_board_html:overview_html(Counts, Queues, Workers, length(Stale));
-inner(queues, _) ->
-    shigoto_board_html:queues_html(ok_list(shigoto_dashboard:queue_stats()));
-inner(workers, _) ->
+inner(queues, _, Role) ->
+    shigoto_board_html:queues_html(ok_list(shigoto_dashboard:queue_stats()), Role);
+inner(workers, _, _) ->
     shigoto_board_html:workers_html(ok_list(shigoto_dashboard:worker_stats()));
-inner(batches, _) ->
+inner(batches, _, _) ->
     shigoto_board_html:batches_html(ok_list(shigoto_dashboard:batch_stats()));
-inner(failures, _) ->
+inner(failures, _, _) ->
     shigoto_board_html:failures_html(ok_list(shigoto_dashboard:stale_jobs()));
-inner(dlq, _) ->
+inner(dlq, _, Role) ->
     Discarded = ok_list(
         shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => ?PAGE_SIZE})
     ),
-    shigoto_board_html:dlq_html(Discarded);
-inner(cron, _) ->
+    shigoto_board_html:dlq_html(Discarded, Role);
+inner(cron, _, _) ->
     shigoto_board_html:cron_html(shigoto_config:cron_entries());
-inner(jobs, Filters) when is_map(Filters) ->
+inner(jobs, Filters, Role) when is_map(Filters) ->
     Jobs = ok_list(shigoto_dashboard:search_jobs(search_map(Filters))),
-    shigoto_board_html:jobs_html(Jobs, Filters).
+    shigoto_board_html:jobs_html(Jobs, Filters, Role).
 
 -doc "Binary page name (from a route binding) to its page atom.".
 -spec page_atom(binary()) -> atom().

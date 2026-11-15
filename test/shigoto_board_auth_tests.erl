@@ -3,6 +3,16 @@
 
 -define(SERVER, shigoto_board_test_server).
 -define(AUTH, {shigoto_board_test_auth, operators_only}).
+-define(BY_ROLE, {shigoto_board_test_auth, by_role}).
+-define(ATTEMPTS, [
+    {view, view},
+    {pause_queue, {action, pause_queue}},
+    {resume_queue, {action, resume_queue}},
+    {retry_job, {action, retry_job}},
+    {cancel_job, {action, cancel_job}},
+    {redrive_job, {action, redrive_job}},
+    {redrive_all, {action, redrive_all}}
+]).
 
 %% ---------------------------------------------------------------------------
 %% route build
@@ -14,7 +24,12 @@ config_test_() ->
         fun invalid_auth_refuses_to_mount/0,
         fun unexported_callback_refuses_to_mount/0,
         fun none_is_an_explicit_opt_out/0,
-        fun callback_secures_every_route/0
+        fun callback_secures_every_route/0,
+        fun a_hook_with_two_arguments_is_told_the_attempt/0,
+        fun a_hook_with_one_argument_is_asked_as_before/0,
+        fun a_read_only_answer_stops_every_action/0,
+        fun nothing_passes_without_a_hook/0,
+        fun role_is_read_from_the_auth_data/0
     ]}.
 
 quiet() ->
@@ -65,16 +80,164 @@ unexported_callback_refuses_to_mount() ->
 
 none_is_an_explicit_opt_out() ->
     application:set_env(shigoto_board, auth, none),
-    ?assertEqual([false], [maps:get(security, Group) || Group <- shigoto_board_router:routes(dev)]).
+    ?assertEqual(
+        [false],
+        lists:usort([maps:get(security, Group) || Group <- shigoto_board_router:routes(dev)])
+    ).
 
 callback_secures_every_route() ->
-    application:set_env(shigoto_board, auth, ?AUTH),
-    Groups = shigoto_board_router:routes(dev),
+    [
+        begin
+            application:set_env(shigoto_board, auth, Auth),
+            [#{routes := Viewing} | Acting] = Groups = shigoto_board_router:routes(dev),
+            ?assertEqual(
+                [
+                    fun shigoto_board_auth:view/1,
+                    fun shigoto_board_auth:pause_queue/1,
+                    fun shigoto_board_auth:resume_queue/1,
+                    fun shigoto_board_auth:retry_job/1,
+                    fun shigoto_board_auth:cancel_job/1,
+                    fun shigoto_board_auth:redrive_all/1,
+                    fun shigoto_board_auth:redrive_job/1
+                ],
+                [maps:get(security, Group) || Group <- Groups]
+            ),
+            ?assertEqual(
+                [
+                    {"/queues/:queue/pause", [post]},
+                    {"/queues/:queue/resume", [post]},
+                    {"/jobs/:id/retry", [post]},
+                    {"/jobs/:id/cancel", [post]},
+                    {"/dlq/redrive-all", [post]},
+                    {"/dlq/:id/redrive", [post]}
+                ],
+                [
+                    {Path, Methods}
+                 || #{routes := [{Path, _Controller, #{methods := Methods}}]} <- Acting
+                ]
+            ),
+            ?assertEqual(
+                [[get]],
+                lists:usort([
+                    Methods
+                 || {_Path, _Controller, #{methods := Methods}} <- Viewing
+                ])
+            )
+        end
+     || Auth <- [?AUTH, ?BY_ROLE]
+    ].
+
+a_hook_with_two_arguments_is_told_the_attempt() ->
+    meck:new(shigoto_board_auth_hook, [non_strict]),
+    try
+        meck:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
+        application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
+        ?assertEqual({ok, {shigoto_board_auth_hook, check}}, shigoto_board:auth()),
+        [
+            ?assertEqual({true, Attempt}, shigoto_board_auth:Callback(#{path => ~"/x"}))
+         || {Callback, Attempt} <- ?ATTEMPTS
+        ],
+        ?assertEqual(
+            [#{path => ~"/x"}],
+            lists:usort([
+                Req
+             || {_Pid, {shigoto_board_auth_hook, check, [Req, _Attempt]}, _Answer} <-
+                    meck:history(shigoto_board_auth_hook)
+            ])
+        )
+    after
+        meck:unload(shigoto_board_auth_hook)
+    end.
+
+a_hook_with_one_argument_is_asked_as_before() ->
+    meck:new(shigoto_board_auth_hook, [non_strict]),
+    try
+        [
+            begin
+                meck:expect(shigoto_board_auth_hook, check, fun(#{path := ~"/x"}) -> Answer end),
+                application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
+                [
+                    ?assertEqual(
+                        {Callback, Answer},
+                        {Callback, shigoto_board_auth:Callback(#{path => ~"/x"})}
+                    )
+                 || {Callback, _Attempt} <- ?ATTEMPTS
+                ]
+            end
+         || Answer <- [
+                true,
+                {true, #{user => ~"ops"}},
+                false,
+                {false, 401, #{}},
+                {redirect, "/login"},
+                nonsense
+            ]
+        ]
+    after
+        meck:unload(shigoto_board_auth_hook)
+    end.
+
+a_read_only_answer_stops_every_action() ->
+    meck:new(shigoto_board_auth_hook, [non_strict]),
+    try
+        ReadOnly = {true, #{user => ~"auditor", shigoto_board_read_only => true}},
+        [
+            begin
+                meck:expect(shigoto_board_auth_hook, check, Hook),
+                application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
+                ?assertEqual(ReadOnly, shigoto_board_auth:view(#{})),
+                [
+                    ?assertEqual(
+                        {Callback, {false, 403, #{}}}, {Callback, shigoto_board_auth:Callback(#{})}
+                    )
+                 || {Callback, {action, _Action}} <- ?ATTEMPTS
+                ]
+            end
+         || Hook <- [fun(_Req) -> ReadOnly end, fun(_Req, _Attempt) -> ReadOnly end]
+        ]
+    after
+        meck:unload(shigoto_board_auth_hook)
+    end.
+
+nothing_passes_without_a_hook() ->
+    [
+        begin
+            Set(),
+            [
+                ?assertEqual(
+                    {Callback, {false, 403, #{}}}, {Callback, shigoto_board_auth:Callback(#{})}
+                )
+             || {Callback, _Attempt} <- ?ATTEMPTS
+            ]
+        end
+     || Set <- [
+            fun() -> application:unset_env(shigoto_board, auth) end,
+            fun() -> application:set_env(shigoto_board, auth, none) end,
+            fun() -> application:set_env(shigoto_board, auth, true) end,
+            fun() -> application:set_env(shigoto_board, auth, {shigoto_board_test_auth, gone}) end
+        ]
+    ].
+
+role_is_read_from_the_auth_data() ->
     ?assertEqual(
-        [fun shigoto_board_test_auth:operators_only/1],
-        [maps:get(security, Group) || Group <- Groups]
+        viewer, shigoto_board_auth:role(#{auth_data => #{shigoto_board_read_only => true}})
     ),
-    ?assertEqual(1, length(Groups)).
+    ?assertEqual(
+        viewer,
+        shigoto_board_auth:role(#{auth_data => #{user => 1, shigoto_board_read_only => true}})
+    ),
+    [
+        ?assertEqual({Req, operator}, {Req, shigoto_board_auth:role(Req)})
+     || Req <- [
+            #{},
+            #{auth_data => #{}},
+            #{auth_data => #{shigoto_board_read_only => false}},
+            #{auth_data => #{shigoto_board_read_only => ~"true"}},
+            #{auth_data => shigoto_board_read_only},
+            #{auth_data => [{shigoto_board_read_only, true}]},
+            #{headers => #{~"shigoto_board_read_only" => ~"true"}}
+        ]
+    ].
 
 %% ---------------------------------------------------------------------------
 %% mounted in Nova
@@ -117,8 +280,7 @@ anonymous_is_rejected(Server) ->
     ],
     ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
     ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, retry_by, '_')).
+    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
 
 wrong_login_is_rejected(Server) ->
     [
@@ -144,6 +306,192 @@ valid_login_is_accepted(Server) ->
     ?assertNotEqual(nomatch, binary:match(?SERVER:body(Page), ~"Shigoto Board")),
     Asset = ?SERVER:request(Server, ~"GET /shigoto/assets/js/datastar.js HTTP/1.1", Login),
     ?assertEqual(200, ?SERVER:status(Asset)).
+
+%% ---------------------------------------------------------------------------
+%% who may do what
+%% ---------------------------------------------------------------------------
+
+roles_test_() ->
+    {setup,
+        fun() ->
+            ?SERVER:start([
+                {prefix, ~"/shigoto"},
+                {auth, ?BY_ROLE},
+                {refresh_ms, 30},
+                {test_logins, [
+                    {~"olive", ~"operator pw", operator},
+                    {~"vera", ~"viewer pw", viewer},
+                    {~"aud", ~"auditor pw", auditor},
+                    {~"pat", ~"pauser pw", pauser}
+                ]}
+            ])
+        end,
+        fun ?SERVER:stop/1, fun(Server) ->
+            [
+                {"an operator sees the buttons and may act", fun() -> operator_acts(Server) end},
+                {"a viewer sees no buttons", fun() -> viewer_sees_no_buttons(Server) end},
+                {"a viewer may not act", fun() -> viewer_may_not_act(Server) end},
+                {"a hook can refuse actions by itself", fun() -> auditor_is_refused(Server) end},
+                {"a hook can allow some actions", fun() -> pauser_only_pauses(Server) end},
+                {"anonymous gets nothing", fun() -> anonymous_gets_nothing(Server) end}
+            ]
+        end}.
+
+operator_acts(Server) ->
+    Login = login(~"olive", ~"operator pw"),
+    rows(),
+    [
+        ?assertNotEqual({Page, nomatch}, {Page, binary:match(page(Server, Page, Login), Button)})
+     || {Page, Button} <- buttons()
+    ],
+    ?assertNotEqual(nomatch, binary:match(frame(Server, ~"queues", Login), ~"data-board-action")),
+    meck:reset(shigoto),
+    [
+        ?assertEqual({Path, 200}, {Path, ?SERVER:status(post(Server, Path, Login))})
+     || Path <- action_paths()
+    ],
+    ?assertEqual(1, meck:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(1, meck:num_calls(shigoto, resume_queue, '_')),
+    ?assertEqual(2, meck:num_calls(shigoto, retry, '_')),
+    ?assertEqual(1, meck:num_calls(shigoto, cancel, '_')).
+
+viewer_sees_no_buttons(Server) ->
+    Login = login(~"vera", ~"viewer pw"),
+    rows(),
+    [
+        begin
+            Body = page(Server, Page, Login),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Body, ~"data-board-action")}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Body, ~"Actions")}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Body, ~"@post")}),
+            ?assertNotEqual({Page, nomatch}, {Page, binary:match(Body, ~"<td>default</td>")})
+        end
+     || {Page, _Button} <- buttons()
+    ],
+    [
+        begin
+            Frame = frame(Server, Page, Login),
+            ?assertNotEqual({Page, nomatch}, {Page, binary:match(Frame, ~"unmistakable_worker")}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Frame, ~"data-board-action")}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Frame, ~"Actions")})
+        end
+     || Page <- [~"jobs", ~"dlq"]
+    ].
+
+viewer_may_not_act(Server) ->
+    refused_every_action(Server, login(~"vera", ~"viewer pw")).
+
+auditor_is_refused(Server) ->
+    Login = login(~"aud", ~"auditor pw"),
+    refused_every_action(Server, Login),
+    ?assertEqual(200, ?SERVER:status(get(Server, ~"/shigoto/queues", Login))).
+
+pauser_only_pauses(Server) ->
+    Login = login(~"pat", ~"pauser pw"),
+    meck:reset(shigoto),
+    ?assertEqual(
+        [200, 200, 403, 403, 403, 403],
+        [?SERVER:status(post(Server, Path, Login)) || Path <- action_paths()]
+    ),
+    ?assertEqual(1, meck:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(1, meck:num_calls(shigoto, resume_queue, '_')),
+    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
+
+anonymous_gets_nothing(Server) ->
+    meck:reset(shigoto),
+    [
+        ?assertEqual({Line, 401}, {Line, ?SERVER:status(?SERVER:request(Server, Line, Headers))})
+     || Line <- request_lines(),
+        Headers <- [
+            [{~"content-length", ~"0"}],
+            [{~"content-length", ~"0"}, {~"authorization", basic(~"vera", ~"operator pw")}]
+        ]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+refused_every_action(Server, Login) ->
+    meck:reset(shigoto),
+    [
+        ?assertEqual({Path, 403}, {Path, ?SERVER:status(post(Server, Path, Login))})
+     || Path <- action_paths()
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+buttons() ->
+    [
+        {~"queues", ~"/shigoto/queues/default/pause"},
+        {~"jobs", ~"/shigoto/jobs/7/cancel"},
+        {~"dlq", ~"/shigoto/dlq/7/redrive"},
+        {~"dlq", ~"/shigoto/dlq/redrive-all"}
+    ].
+
+rows() ->
+    meck:expect(shigoto_dashboard, search_jobs, fun(Filters) ->
+        State = maps:get(state, Filters, ~"available"),
+        {ok, [#{id => 7, worker => ~"unmistakable_worker", queue => ~"default", state => State}]}
+    end),
+    meck:expect(
+        shigoto_dashboard,
+        queue_stats,
+        0,
+        {ok, [#{queue => ~"default", worker => ~"unmistakable_worker", available => 1}]}
+    ).
+
+action_paths() ->
+    [
+        ~"/shigoto/queues/default/pause",
+        ~"/shigoto/queues/default/resume",
+        ~"/shigoto/jobs/7/retry",
+        ~"/shigoto/jobs/7/cancel",
+        ~"/shigoto/dlq/7/redrive",
+        ~"/shigoto/dlq/redrive-all"
+    ].
+
+login(User, Password) ->
+    [{~"authorization", basic(User, Password)}].
+
+get(Server, Path, Login) ->
+    ?SERVER:request(Server, [~"GET ", Path, ~" HTTP/1.1"], Login).
+
+page(Server, Page, Login) ->
+    Response = get(Server, [~"/shigoto/", Page], Login),
+    ?assertEqual({Page, 200}, {Page, ?SERVER:status(Response)}),
+    ?SERVER:body(Response).
+
+%% A POST as the board's own buttons send it, with the token of a page.
+post(Server, Path, Login) ->
+    [<<"shigoto_board_csrf=", Token:43/binary, _/binary>>] = [
+        Value
+     || {~"set-cookie", <<"shigoto_board_csrf=", _/binary>> = Value} <-
+            element(2, get(Server, ~"/shigoto/cron", Login))
+    ],
+    ?SERVER:request(
+        Server,
+        [~"POST ", Path, ~" HTTP/1.1"],
+        Login ++
+            [
+                {~"cookie", <<"shigoto_board_csrf=", Token/binary>>},
+                {~"x-csrf-token", Token},
+                {~"sec-fetch-site", ~"same-origin"},
+                {~"content-length", ~"0"}
+            ]
+    ).
+
+frame(Server, Page, [{Name, Value}]) ->
+    Socket = ?SERVER:open(Server, [
+        ~"GET /shigoto/sse/",
+        Page,
+        ~" HTTP/1.1\r\nhost: board.test\r\n",
+        Name,
+        ~": ",
+        Value,
+        ~"\r\n\r\n"
+    ]),
+    {open, Bytes} = ?SERVER:read(Socket, 300),
+    ok = gen_tcp:close(Socket),
+    ?assertMatch(<<"HTTP/1.1 200", _/binary>>, Bytes),
+    Bytes.
 
 request_lines() ->
     [

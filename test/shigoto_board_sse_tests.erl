@@ -44,7 +44,7 @@ stop_poller(Pid) ->
     ok.
 
 one_render_per_view_whatever_the_audience() ->
-    Viewers = [viewer({queues, undefined}) || _ <- lists:seq(1, 8)],
+    Viewers = [viewer({queues, undefined, operator}) || _ <- lists:seq(1, 8)],
     ?POLLER ! tick,
     [Frame | _] = Frames = [frame_from(Viewer) || Viewer <- Viewers],
     ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])),
@@ -59,10 +59,10 @@ each_view_is_rendered_separately() ->
     Available = #{filter_state => ~"available", page => 1},
     Discarded = #{filter_state => ~"discarded", page => 1},
     Viewers = [
-        viewer({jobs, Available}),
-        viewer({jobs, Available}),
-        viewer({jobs, Discarded}),
-        viewer({queues, undefined})
+        viewer({jobs, Available, operator}),
+        viewer({jobs, Available, operator}),
+        viewer({jobs, Discarded, operator}),
+        viewer({queues, undefined, operator})
     ],
     ?POLLER ! tick,
     _ = [frame_from(Viewer) || Viewer <- Viewers],
@@ -71,30 +71,30 @@ each_view_is_rendered_separately() ->
 
 subscriptions_are_capped() ->
     application:set_env(shigoto_board, max_streams, 3),
-    _ = [viewer({queues, undefined}) || _ <- lists:seq(1, 3)],
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined})),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({workers, undefined})),
+    _ = [viewer({queues, undefined, operator}) || _ <- lists:seq(1, 3)],
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})),
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({workers, undefined, operator})),
     ?assertEqual(3, ?POLLER:stream_count()),
     application:set_env(shigoto_board, max_streams, 0),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined})).
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})).
 
 a_slot_is_freed_when_the_subscriber_exits() ->
     application:set_env(shigoto_board, max_streams, 1),
-    Viewer = viewer({queues, undefined}),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined})),
+    Viewer = viewer({queues, undefined, operator}),
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})),
     exit(Viewer, kill),
     ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end),
-    ?assertMatch({ok, _}, ?POLLER:subscribe({queues, undefined})).
+    ?assertMatch({ok, _}, ?POLLER:subscribe({queues, undefined, operator})).
 
 subscribing_twice_takes_one_slot() ->
     application:set_env(shigoto_board, max_streams, 1),
-    {ok, Poller} = ?POLLER:subscribe({queues, undefined}),
-    ?assertEqual({ok, Poller}, ?POLLER:subscribe({workers, undefined})),
+    {ok, Poller} = ?POLLER:subscribe({queues, undefined, operator}),
+    ?assertEqual({ok, Poller}, ?POLLER:subscribe({workers, undefined, operator})),
     ?assertEqual(Poller, whereis(?POLLER)),
     ?assertEqual(1, ?POLLER:stream_count()).
 
 nothing_is_rendered_without_subscribers() ->
-    Viewer = viewer({queues, undefined}),
+    Viewer = viewer({queues, undefined, operator}),
     exit(Viewer, kill),
     ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end),
     ?POLLER ! tick,
@@ -105,8 +105,8 @@ a_failing_view_does_not_stop_the_others() ->
     #{level := Level} = logger:get_primary_config(),
     ok = logger:set_primary_config(level, critical),
     meck:expect(shigoto_dashboard, queue_stats, 0, fun() -> exit(no_pool) end),
-    Broken = viewer({queues, undefined}),
-    Working = viewer({workers, undefined}),
+    Broken = viewer({queues, undefined, operator}),
+    Working = viewer({workers, undefined, operator}),
     ?POLLER ! tick,
     ?assert(is_binary(frame_from(Working))),
     ?POLLER ! tick,
@@ -119,12 +119,12 @@ a_failing_view_does_not_stop_the_others() ->
 
 ticks_follow_the_refresh_interval() ->
     application:set_env(shigoto_board, refresh_ms, 20),
-    Viewer = viewer({queues, undefined}),
+    Viewer = viewer({queues, undefined, operator}),
     ?assert(is_binary(frame_from(Viewer))),
     ?assert(is_binary(frame_from(Viewer))).
 
 unavailable_without_a_poller_test() ->
-    ?assertEqual({error, unavailable}, ?POLLER:subscribe({queues, undefined})).
+    ?assertEqual({error, unavailable}, ?POLLER:subscribe({queues, undefined, operator})).
 
 %% A process that subscribes and keeps every frame for the test to collect.
 viewer(View) ->

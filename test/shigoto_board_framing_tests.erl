@@ -31,7 +31,7 @@ live_view_test_() ->
 a_view_is_one_whole_event(Page, Text) ->
     rows_hold(Text),
     Filters = filters(Page, Text),
-    Viewer = viewer({Page, Filters}),
+    Viewer = viewer({Page, Filters, operator}),
     ?POLLER ! tick,
     Frame = frame_from(Viewer),
     exit(Viewer, kill),
@@ -97,8 +97,39 @@ actions() ->
         {retry, action_req(#{~"id" => ~"42"})},
         {cancel, action_req(#{~"id" => ~"7"})},
         {redrive, action_req(#{~"id" => ~"11"})},
-        {redrive_all, action_req(#{})}
+        {redrive_all, confirmed(action_req(#{}))}
     ].
+
+confirmed(Req) ->
+    Req#{qs := shigoto_board_confirm:issue(Req, #{through => 1000, count => 100})}.
+
+a_question_is_two_whole_events_test_() ->
+    {setup, fun start/0, fun stop/1, fun(_) ->
+        {timeout, 120, fun() ->
+            [
+                begin
+                    rows_hold(Text),
+                    {status, 200, _Headers, Body} = ?ACTIONS:redrive_all(action_req(#{})),
+                    ?assertEqual({Text, nomatch}, {Text, binary:match(Body, ~"\r")}),
+                    [#{fields := Notice}, #{fields := Page}] = received(Body),
+                    ?assertMatch(
+                        {Text, [
+                            {
+                                ~"elements",
+                                <<"<div id=\"notice\"><div class=\"alert alert-blue\">Redrive ",
+                                    _/binary>>
+                            }
+                        ]},
+                        {Text, maps:to_list(Notice)}
+                    ),
+                    ?assertEqual(nomatch, binary:match(maps:get(~"elements", Notice), ~"\n")),
+                    ?assertMatch(#{~"selector" := ~"#page", ~"mode" := ~"inner"}, Page),
+                    ?assertEqual(3, map_size(Page))
+                end
+             || Text <- ?SSE:texts()
+            ]
+        end}
+    end}.
 
 action_req(Bindings) ->
     Token = binary:copy(~"t", 43),
@@ -227,7 +258,6 @@ start() ->
     meck:expect(shigoto, resume_queue, fun(_Queue) -> failed() end),
     meck:expect(shigoto, retry, fun(_Pool, _Id) -> failed() end),
     meck:expect(shigoto, cancel, fun(_Pool, _Id) -> failed() end),
-    meck:expect(shigoto, retry_by, fun(_Pool, _Filters) -> failed() end),
     meck:expect(shigoto_dashboard, job_counts, fun() -> {ok, counts(text())} end),
     meck:expect(shigoto_dashboard, queue_stats, fun() ->
         {ok, [(counts(text()))#{queue => text(), other => 2, is_paused => text()}]}

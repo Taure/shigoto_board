@@ -184,6 +184,75 @@ dlq_render_rows_and_redrive_test() ->
     ?assert(has(B, ~"kaboom")),
     ?assert(has(B, ~"2026-07-04 08:00:00")).
 
+a_viewer_gets_no_buttons_test_() ->
+    Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
+    [
+        {Name, fun() ->
+            Operator = render(Render(operator)),
+            Viewer = render(Render(viewer)),
+            [
+                begin
+                    ?assert(has(Operator, Needle)),
+                    ?assertNot(has(Viewer, Needle))
+                end
+             || Needle <- [
+                    ~"data-board-action",
+                    ~"@post",
+                    ~"Actions</th>",
+                    ~"<button class=\"btn btn-sm btn-"
+                ]
+            ],
+            ?assertEqual(Columns, length(binary:matches(Viewer, ~"<th")) - 1),
+            ?assertEqual(Columns + 1, length(binary:matches(Operator, ~"<th")) - 1),
+            ?assert(has(Viewer, Shown))
+        end}
+     || {Name, Render, Columns, Shown} <- [
+            {"queues", fun(Role) -> shigoto_board_html:queues_html(queues(), Role) end, 5,
+                ~"<td>default</td>"},
+            {"jobs", fun(Role) -> shigoto_board_html:jobs_html(jobs(), Filters, Role) end, 7,
+                ~"my_worker"},
+            {"dead-letter", fun(Role) -> shigoto_board_html:dlq_html(discarded(), Role) end, 6,
+                ~"kaboom"}
+        ]
+    ].
+
+the_detail_row_spans_the_columns_there_are_test() ->
+    Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
+    ?assert(has(render(shigoto_board_html:jobs_html(jobs(), Filters, operator)), ~"colspan=\"8\"")),
+    ?assert(has(render(shigoto_board_html:jobs_html(jobs(), Filters, viewer)), ~"colspan=\"7\"")),
+    ?assertEqual(
+        render(shigoto_board_html:jobs_html(jobs(), Filters)),
+        render(shigoto_board_html:jobs_html(jobs(), Filters, operator))
+    ),
+    ?assertEqual(
+        render(shigoto_board_html:queues_html(queues())),
+        render(shigoto_board_html:queues_html(queues(), operator))
+    ),
+    ?assertEqual(
+        render(shigoto_board_html:dlq_html(discarded())),
+        render(shigoto_board_html:dlq_html(discarded(), operator))
+    ).
+
+notices_test() ->
+    ?assertEqual(~"<div id=\"notice\"></div>", render(shigoto_board_html:notice_html(none))),
+    ?assertEqual(
+        ~"<div id=\"notice\"><div class=\"alert alert-red\">a &lt; b</div></div>",
+        render(shigoto_board_html:notice_html([~"a ", ~"< b"]))
+    ),
+    ?assertEqual(
+        ~"<div id=\"notice\"><div class=\"alert alert-blue\">a &lt; b</div></div>",
+        render(shigoto_board_html:notice_html({info, ~"a < b"}))
+    ),
+    Question = render(
+        shigoto_board_html:notice_html(
+            {confirm, ~"Redrive 3 <jobs>?", ~"Redrive <3>", ~"/shigoto/dlq/redrive-all?a=1&b=2"}
+        )
+    ),
+    ?assert(has(Question, ~"<div class=\"alert alert-blue\">Redrive 3 &lt;jobs&gt;? <button")),
+    ?assert(has(Question, ~"data-board-action=\"/shigoto/dlq/redrive-all?a=1&amp;b=2\"")),
+    ?assert(has(Question, ~">Redrive &lt;3&gt;</button>")),
+    ?assert(has(Question, ~"data-on:click=\"el.closest('.alert').remove()\">Do nothing</button>")).
+
 dlq_empty_state_test() ->
     B = render(shigoto_board_html:dlq_html([])),
     ?assert(has(B, ~"No discarded jobs")),

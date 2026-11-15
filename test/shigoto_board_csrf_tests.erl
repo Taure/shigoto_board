@@ -200,8 +200,7 @@ accepted(Server) ->
     ?assertEqual(1, meck:num_calls(shigoto, pause_queue, [~"default"])),
     ?assertEqual(1, meck:num_calls(shigoto, resume_queue, [~"default"])),
     ?assertEqual(2, meck:num_calls(shigoto, retry, [test_pool, 7])),
-    ?assertEqual(1, meck:num_calls(shigoto, cancel, [test_pool, 7])),
-    ?assertEqual(1, meck:num_calls(shigoto, retry_by, '_')).
+    ?assertEqual(1, meck:num_calls(shigoto, cancel, [test_pool, 7])).
 
 refused(Server) ->
     Cookie = {~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>},

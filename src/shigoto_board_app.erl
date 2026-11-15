@@ -13,6 +13,7 @@ regions can hold a connection open.
 start(_StartType, _StartArgs) ->
     case shigoto_board_sup:start_link() of
         {ok, Pid} ->
+            _ = shigoto_board:confirm_secret(),
             ok = shigoto_board_sse:register(),
             {ok, Pid};
         Other ->

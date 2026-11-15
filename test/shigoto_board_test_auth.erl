@@ -1,7 +1,10 @@
 -module(shigoto_board_test_auth).
--moduledoc "The HTTP basic auth callback from the README, used as the test fixture.".
+-moduledoc """
+Auth hooks used as test fixtures: the HTTP basic auth callback from the README,
+and one that knows who may do what.
+""".
 
--export([operators_only/1, not_a_callback/0]).
+-export([operators_only/1, by_role/2, not_a_callback/0]).
 
 operators_only(Req) ->
     case
@@ -15,6 +18,47 @@ operators_only(Req) ->
         _ ->
             challenge()
     end.
+
+-doc """
+`test_logins` is a list of `{User, Password, Role}`. An `operator` may do
+everything, a `viewer` is marked read-only, an `auditor` is let through to
+view and refused every action, and a `pauser` may only pause and resume.
+""".
+by_role(Req, Attempt) ->
+    case cowboy_req:header(~"authorization", Req) of
+        <<"Basic ", Given/binary>> ->
+            case
+                [
+                    {User, Role}
+                 || {<<User/binary>>, <<Password/binary>>, Role} <- logins(),
+                    same(Given, base64:encode(<<User/binary, ":", Password/binary>>))
+                ]
+            of
+                [{User, Role}] -> allowed(Role, User, Attempt);
+                _ -> challenge()
+            end;
+        _ ->
+            challenge()
+    end.
+
+logins() ->
+    case application:get_env(shigoto_board, test_logins, []) of
+        Logins when is_list(Logins) -> Logins;
+        _ -> []
+    end.
+
+allowed(operator, User, _Attempt) ->
+    {true, #{user => User}};
+allowed(viewer, User, _Attempt) ->
+    {true, #{user => User, shigoto_board_read_only => true}};
+allowed(auditor, _User, view) ->
+    true;
+allowed(pauser, _User, view) ->
+    true;
+allowed(pauser, _User, {action, Action}) when Action =:= pause_queue; Action =:= resume_queue ->
+    true;
+allowed(_Role, _User, {action, _Action}) ->
+    {false, 403, #{}}.
 
 not_a_callback() ->
     ok.

@@ -3,7 +3,7 @@
 Renders the live regions once per refresh tick and fans the result out to the
 open streams.
 
-A stream subscribes with the view it shows (`{Page, Filters}`). Every
+A stream subscribes with the view it shows (`{Page, Filters, Role}`). Every
 `refresh_ms` the poller renders each distinct view that has at least one
 subscriber, once, and sends the frame to all of them, so the work done against
 Shigoto's database depends on how many different views are open, not on how
@@ -22,7 +22,7 @@ rest. A subscriber is dropped when its process exits.
 
 -define(SELECTOR, ~"#page").
 
--type view() :: {Page :: atom(), Filters :: map() | undefined}.
+-type view() :: {Page :: atom(), Filters :: map() | undefined, shigoto_board_auth:role()}.
 -type state() :: #{
     subscribers := #{pid() => view()},
     timer := reference() | undefined,
@@ -90,9 +90,14 @@ handle_info(_Info, State) ->
     {noreply, State}.
 
 -spec view(term()) -> {ok, view()} | error.
-view({Page, undefined}) when is_atom(Page) -> {ok, {Page, undefined}};
-view({Page, Filters}) when is_atom(Page), is_map(Filters) -> {ok, {Page, Filters}};
+view({Page, undefined, Role}) when is_atom(Page) -> role({Page, undefined}, Role);
+view({Page, Filters, Role}) when is_atom(Page), is_map(Filters) -> role({Page, Filters}, Role);
 view(_) -> error.
+
+-spec role({atom(), map() | undefined}, term()) -> {ok, view()} | error.
+role({Page, Filters}, operator) -> {ok, {Page, Filters, operator}};
+role({Page, Filters}, viewer) -> {ok, {Page, Filters, viewer}};
+role(_View, _Role) -> error.
 
 -spec audiences(#{pid() => view()}) -> #{view() => [pid()]}.
 audiences(Subscribers) ->
@@ -120,9 +125,9 @@ schedule(State) ->
     State.
 
 -spec frame(view()) -> {ok, binary()} | error.
-frame({Page, Filters}) ->
+frame({Page, Filters, Role}) ->
     try
-        Inner = shigoto_board_page_controller:page_inner(Page, Filters),
+        Inner = shigoto_board_page_controller:page_inner(Page, Filters, Role),
         {ok,
             iolist_to_binary(
                 datastar:patch_elements(Inner, #{selector => ?SELECTOR, mode => inner})
@@ -140,6 +145,6 @@ report(_Failed, State = #{failing := true}) ->
 report(Failed, State) ->
     ?LOG_WARNING(#{
         msg => ~"shigoto_board_render_failed",
-        pages => lists:usort([Page || {Page, _Filters} <- Failed])
+        pages => lists:usort([Page || {Page, _Filters, _Role} <- Failed])
     }),
     State#{failing := true}.

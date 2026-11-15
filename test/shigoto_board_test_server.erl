@@ -158,7 +158,6 @@ mock_shigoto() ->
     meck:expect(shigoto, resume_queue, 1, ok),
     meck:expect(shigoto, retry, 2, ok),
     meck:expect(shigoto, cancel, 2, ok),
-    meck:expect(shigoto, retry_by, 2, {ok, 0}),
     meck:expect(shigoto_config, pool, 0, test_pool),
     meck:expect(shigoto_config, cron_entries, 0, []),
     meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
