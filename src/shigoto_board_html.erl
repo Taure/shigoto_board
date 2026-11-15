@@ -480,12 +480,12 @@ redrive_all_button(P) ->
     post_button(~"btn-green", ~"Redrive all", [P, ~"/dlq/redrive-all"]).
 
 last_error(Errors) ->
-    case format_errors(Errors) of
+    case [Entry || Entry <- format_errors(Errors), put_back(Entry) =:= none] of
         [] ->
             ~"-";
-        List ->
+        Failures ->
             Msg =
-                case lists:last(List) of
+                case lists:last(Failures) of
                     E when is_map(E) ->
                         fmt(maps:get(~"error", E, maps:get(error, E, ~"unknown")));
                     _ ->
@@ -684,26 +684,56 @@ detail_kv(Key, Value) ->
 errors_section([]) ->
     ~"";
 errors_section(Errors) ->
+    PutBacks = length([Entry || Entry <- Errors, put_back(Entry) =/= none]),
     [
         ~"<div class=\"detail-section detail-section-full\"><div class=\"detail-label\">Error History (",
-        integer_to_binary(length(Errors)),
-        ~")</div>",
+        integer_to_binary(length(Errors) - PutBacks),
+        ~")",
+        put_back_count(PutBacks),
+        ~"</div>",
         [error_entry(E) || E <- Errors],
         ~"</div>"
     ].
 
+put_back_count(0) -> ~"";
+put_back_count(1) -> ~", put back 1 time";
+put_back_count(N) -> [~", put back ", integer_to_binary(N), ~" times"].
+
 error_entry(ErrMap) when is_map(ErrMap) ->
-    Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),
     Msg = fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))),
-    [
-        ~"<div class=\"error-entry\"><span class=\"error-attempt\">Attempt ",
-        esc(Attempt),
-        ~"</span><pre class=\"detail-pre error-msg\">",
-        esc(Msg),
-        ~"</pre></div>"
-    ];
+    case put_back(ErrMap) of
+        none ->
+            Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),
+            [
+                ~"<div class=\"error-entry\"><span class=\"error-attempt\">Attempt ",
+                esc(Attempt),
+                ~"</span><pre class=\"detail-pre error-msg\">",
+                esc(Msg),
+                ~"</pre></div>"
+            ];
+        PutBack ->
+            [
+                ~"<div class=\"error-entry\"><span class=\"put-back\">Put back",
+                put_back_duration(PutBack),
+                ~"</span><pre class=\"detail-pre\">",
+                esc(Msg),
+                ~"</pre></div>"
+            ]
+    end;
 error_entry(Other) ->
     error_entry(#{error => fmt(Other)}).
+
+%% Shigoto marks the entry of a job it put back, because the node could not
+%% run it, with `snoozed` (the seconds). That run was not a failed attempt.
+-spec put_back(term()) -> none | {put_back, term()}.
+put_back(#{~"snoozed" := Seconds}) -> {put_back, Seconds};
+put_back(#{snoozed := Seconds}) -> {put_back, Seconds};
+put_back(_Entry) -> none.
+
+put_back_duration({put_back, Seconds}) when is_integer(Seconds), Seconds >= 0 ->
+    [~" for ", integer_to_binary(Seconds), ~"s"];
+put_back_duration(_PutBack) ->
+    ~"".
 
 pagination(P, Page, HasNext, FilterQs) ->
     [

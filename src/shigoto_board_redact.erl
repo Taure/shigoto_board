@@ -67,8 +67,18 @@ encryption_enabled() ->
 
 -spec hidden(map(), binary()) -> map().
 hidden(Job, Label) ->
-    Errors = [#{~"attempt" => attempt(Error), ~"error" => ?REDACTED} || Error <- errors(Job)],
+    Errors = [
+        (put_back(Error))#{~"attempt" => attempt(Error), ~"error" => ?REDACTED}
+     || Error <- errors(Job)
+    ],
     Job#{args => Label, meta => Label, errors => Errors}.
+
+%% Whether the entry is a job put back and for how long is not job data, and
+%% is what tells it from a failed attempt.
+-spec put_back(term()) -> map().
+put_back(#{~"snoozed" := Seconds}) -> #{~"snoozed" => Seconds};
+put_back(#{snoozed := Seconds}) -> #{~"snoozed" => Seconds};
+put_back(_Error) -> #{}.
 
 -spec masked(map(), [binary()]) -> map().
 masked(Job, Keys) ->

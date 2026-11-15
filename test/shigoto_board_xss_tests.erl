@@ -187,7 +187,13 @@ job(X, State) ->
         args => json(#{~"note" => printable(X)}),
         meta => json(#{printable(X) => printable(X)}),
         tags => [X, X],
-        errors => [#{~"attempt" => X, ~"error" => X}, #{attempt => 2, error => X}, X]
+        errors => [
+            #{~"attempt" => X, ~"error" => X},
+            #{attempt => 2, error => X},
+            #{~"attempt" => X, ~"error" => X, ~"snoozed" => X},
+            #{~"attempt" => 3, ~"error" => X, ~"snoozed" => 30},
+            X
+        ]
     }.
 
 filters(X) ->

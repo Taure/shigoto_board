@@ -183,6 +183,64 @@ dlq_truncates_long_error_test() ->
     ?assert(has(B, ~"\x{2026}")),
     ?assertNot(has(B, binary:copy(~"x", 200))).
 
+put_back_entries() ->
+    [
+        #{~"attempt" => 1, ~"error" => ~"error:boom", ~"at" => ~"2026-07-04T10:00:00Z"},
+        #{
+            ~"attempt" => 2,
+            ~"error" => ~"{unknown_worker,<<\"gone_worker\">>}",
+            ~"snoozed" => 30
+        },
+        #{~"attempt" => 3, ~"error" => ~"{gate_failed,rate_limit,noproc}", ~"snoozed" => 5}
+    ].
+
+put_back_is_not_a_failed_attempt_test() ->
+    [Job] = jobs(),
+    B = render(shigoto_board_html:jobs_html([Job#{errors => put_back_entries()}], filters())),
+    ?assert(has(B, ~"Error History (1), put back 2 times")),
+    ?assert(has(B, ~"Put back for 30s")),
+    ?assert(has(B, ~"Put back for 5s")),
+    ?assert(has(B, ~"gone_worker")),
+    ?assertEqual(1, length(binary:matches(B, ~"class=\"error-attempt\""))),
+    ?assertEqual(1, length(binary:matches(B, ~"error-msg"))),
+    ?assertEqual(2, length(binary:matches(B, ~"class=\"put-back\""))).
+
+only_put_backs_is_no_error_history_test() ->
+    [Job] = jobs(),
+    [_Failure | PutBacks] = put_back_entries(),
+    B = render(shigoto_board_html:jobs_html([Job#{errors => PutBacks}], filters())),
+    ?assert(has(B, ~"Error History (0), put back 2 times")),
+    ?assertNot(has(B, ~"error-msg")).
+
+put_back_without_a_duration_test() ->
+    [Job] = jobs(),
+    Errors = [#{~"attempt" => 1, ~"error" => ~"why", ~"snoozed" => ~"<b>soon</b>"}],
+    B = render(shigoto_board_html:jobs_html([Job#{errors => Errors}], filters())),
+    ?assert(has(B, ~"Error History (0), put back 1 time<")),
+    ?assert(has(B, ~">Put back<")),
+    ?assertNot(has(B, ~"soon")).
+
+dlq_last_error_is_the_last_failure_test() ->
+    [Job] = discarded(),
+    [Failure | PutBacks] = put_back_entries(),
+    B = render(shigoto_board_html:dlq_html([Job#{errors => [Failure | PutBacks]}])),
+    ?assert(has(B, ~"error:boom")),
+    ?assertNot(has(B, ~"gate_failed")),
+    Only = render(shigoto_board_html:dlq_html([Job#{errors => PutBacks}])),
+    ?assertNot(has(Only, ~"error-msg")).
+
+put_back_survives_hidden_error_text_test() ->
+    application:set_env(shigoto_board, redact, all),
+    [Job] = jobs(),
+    try
+        B = render(shigoto_board_html:jobs_html([Job#{errors => put_back_entries()}], filters())),
+        ?assert(has(B, ~"Error History (1), put back 2 times")),
+        ?assert(has(B, ~"Put back for 30s")),
+        ?assertNot(has(B, ~"gone_worker"))
+    after
+        application:unset_env(shigoto_board, redact)
+    end.
+
 page_shell_wraps_region_test() ->
     B = render(shigoto_board_html:page(~"queues", ~"/shigoto/sse/queues", ~"<p>x</p>", ~"tok")),
     ?assert(has(B, ~"<!DOCTYPE html>")),

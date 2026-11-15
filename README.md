@@ -185,7 +185,10 @@ expressions at runtime; inline scripts stay blocked. The stylesheet and
 - **Overview** - Global job counts, queue health, stale jobs
 - **Queues** - Per-queue stats with pause/resume controls
 - **Workers** - Per-worker statistics
-- **Jobs** - Searchable job list with filter, pagination, expandable detail, retry/cancel
+- **Jobs** - Searchable job list with filter, pagination, expandable detail, retry/cancel.
+  The error history tells a failed attempt from a job Shigoto put back because
+  the node could not run it (worker not loaded, a resilience gate that did not
+  answer): a put-back is listed with its reason and is not counted as an error.
 - **Batches** - Active batch monitoring
 - **Cron** - Configured cron entries
 - **Failures** - Stale (zombie) jobs with heartbeat detail

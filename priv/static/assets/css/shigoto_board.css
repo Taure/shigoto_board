@@ -125,6 +125,7 @@ tbody tr:hover { background: rgba(255,255,255,0.02); }
 .error-entry { margin-bottom: 0.75rem; }
 .error-attempt { font-size: 0.7rem; color: var(--red); font-weight: 600; text-transform: uppercase; }
 .error-msg { color: var(--red); }
+.put-back { font-size: 0.7rem; color: var(--yellow); font-weight: 600; text-transform: uppercase; }
 
 /* Pagination */
 .pagination { display: flex; align-items: center; justify-content: center; gap: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); margin-top: 0.5rem; }
