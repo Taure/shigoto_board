@@ -253,9 +253,17 @@ page_shell_wraps_region_test() ->
         )
     ),
     ?assert(has(B, ~"id=\"page\"")),
+    ?assert(has(B, ~"<main class=\"main\"><div id=\"notice\"></div>")),
     ?assert(has(B, ~"<body data-board-csrf=\"tok\">")),
     %% active nav item marked
     ?assert(has(B, ~"class=\"active\"")).
+
+notice_region_test() ->
+    ?assertEqual(~"<div id=\"notice\"></div>", render(shigoto_board_html:notice_html(none))),
+    ?assertEqual(
+        ~"<div id=\"notice\"><div class=\"alert alert-red\">a &lt;b&gt; &amp; c</div></div>",
+        render(shigoto_board_html:notice_html([~"a ", [~"<b>"], ~" & c"]))
+    ).
 
 static_page_has_no_stream_test() ->
     B = render(shigoto_board_html:page(~"cron", none, ~"<p>x</p>", ~"tok")),

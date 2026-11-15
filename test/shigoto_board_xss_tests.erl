@@ -112,6 +112,7 @@ renderers() ->
         {"cron", fun(X) -> ?HTML:cron_html([{X, X, X, X}, {X, X, lists, #{}}, X]) end},
         {"failures", fun(X) -> ?HTML:failures_html([job(X, ~"executing")]) end},
         {"dlq", fun(X) -> ?HTML:dlq_html([job(X, ~"discarded")]) end},
+        {"notice", fun(X) -> ?HTML:notice_html([~"Could not pause queue ", X, ~"."]) end},
         {"page shell", fun(X) ->
             ?HTML:page(~"jobs", ~"/shigoto/sse/jobs?page=1", ?HTML:queues_html([queue(X)]), X)
         end},

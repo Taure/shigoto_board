@@ -35,6 +35,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -export([
     page/4,
     csp_headers/0,
+    notice_html/1,
     overview_html/4,
     queues_html/1,
     workers_html/1,
@@ -91,9 +92,21 @@ page(Active, StreamPath, Inner, CsrfToken) ->
         ~"\">",
         nav(P, Active),
         ~"<main class=\"main\">",
+        notice_html(none),
         stage(StreamPath, Inner),
         ~"</main></body></html>"
     ].
+
+-doc """
+The notice region, which sits above the live region and outside it, so a
+refresh tick does not wipe it. An action patches it with what it could not do,
+or with `none` to clear it.
+""".
+-spec notice_html(none | iodata()) -> iodata().
+notice_html(none) ->
+    ~"<div id=\"notice\"></div>";
+notice_html(Text) ->
+    [~"<div id=\"notice\"><div class=\"alert alert-red\">", esc(Text), ~"</div></div>"].
 
 stage(none, Inner) ->
     [~"<div id=\"page\">", Inner, ~"</div>"];

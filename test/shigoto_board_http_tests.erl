@@ -9,7 +9,8 @@ http_test_() ->
             [
                 {"pages render under the prefix", fun() -> pages_render(Server) end},
                 {"the stream sends datastar patches", fun() -> stream_patches(Server) end},
-                {"unknown paths are not found", fun() -> unknown_is_not_found(Server) end}
+                {"unknown paths are not found", fun() -> unknown_is_not_found(Server) end},
+                {"a failing action is a notice, not a 500", fun() -> failing_action(Server) end}
             ]
         end}.
 
@@ -48,6 +49,39 @@ stream_patches(Server) ->
 unknown_is_not_found(Server) ->
     ?assertEqual(404, ?SERVER:status(?SERVER:request(Server, get_request(~"/shigoto/nope")))),
     ?assertEqual(404, ?SERVER:status(?SERVER:request(Server, get_request(~"/")))).
+
+failing_action(Server) ->
+    Token = binary:copy(~"t", 43),
+    Headers = [
+        {~"cookie", <<"shigoto_board_csrf=", Token/binary>>},
+        {~"x-csrf-token", Token},
+        {~"sec-fetch-site", ~"same-origin"},
+        {~"content-length", ~"0"}
+    ],
+    Page = ?SERVER:body(?SERVER:request(Server, get_request(~"/shigoto/jobs"))),
+    ?assertNotEqual(nomatch, binary:match(Page, ~"<div id=\"notice\"></div>")),
+    meck:expect(shigoto, retry, fun(_Pool, _Id) -> error({shigoto_db, checkout_timeout}) end),
+    meck:expect(shigoto, cancel, 2, {error, {pgsql_error, #{code => ~"57014", message => ~"m"}}}),
+    Retried = ?SERVER:request(Server, ~"POST /shigoto/jobs/7/retry HTTP/1.1", Headers),
+    Cancelled = ?SERVER:request(Server, ~"POST /shigoto/jobs/7/cancel HTTP/1.1", Headers),
+    meck:expect(shigoto, retry, 2, ok),
+    meck:expect(shigoto, cancel, 2, ok),
+    ?assertEqual(200, ?SERVER:status(Retried)),
+    ?assertEqual(200, ?SERVER:status(Cancelled)),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(
+            ?SERVER:body(Retried), ~"Could not retry job 7: Shigoto answered checkout_timeout."
+        )
+    ),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(
+            ?SERVER:body(Cancelled),
+            ~"Could not cancel job 7: the database refused it (SQLSTATE 57014)."
+        )
+    ),
+    ?assertNotEqual(nomatch, binary:match(?SERVER:body(Retried), ~"selector #page")).
 
 get_request(Path) ->
     [~"GET ", Path, ~" HTTP/1.1"].

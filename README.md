@@ -142,6 +142,14 @@ list the public origin:
 A queue name in an action must be one of the queues Shigoto is configured with
 and a job id must be a positive integer.
 
+When Shigoto refuses an action or fails while doing it, the page says so in a
+notice above the tables, for example `Could not retry job 42: the database
+refused it (SQLSTATE 57014).` The notice names an SQLSTATE, an invalid Shigoto
+setting or the tag of the error, never the values in it: a database error can
+quote the row. The same is logged as `shigoto_board_action_failed`. Pausing or
+resuming a queue that has no process on the node serving the board is reported
+as not running on this node.
+
 ### Redaction
 
 Job arguments often hold credentials and personal data, and error text is the
