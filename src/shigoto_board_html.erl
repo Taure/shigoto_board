@@ -36,6 +36,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
     page/4,
     csp_headers/0,
     notice_html/1,
+    invalid_setting_html/1,
     overview_html/4,
     queues_html/1,
     workers_html/1,
@@ -107,6 +108,15 @@ notice_html(none) ->
     ~"<div id=\"notice\"></div>";
 notice_html(Text) ->
     [~"<div id=\"notice\"><div class=\"alert alert-red\">", esc(Text), ~"</div></div>"].
+
+-doc "The live region while Shigoto refuses one of its own settings.".
+-spec invalid_setting_html(atom()) -> iodata().
+invalid_setting_html(Setting) ->
+    [
+        ~"<div class=\"alert alert-red\">The Shigoto setting ",
+        text(Setting),
+        ~" is invalid. Nothing can be read from Shigoto until it is fixed.</div>"
+    ].
 
 stage(none, Inner) ->
     [~"<div id=\"page\">", Inner, ~"</div>"];

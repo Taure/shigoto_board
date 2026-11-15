@@ -64,30 +64,45 @@ jobs(Req) ->
 %% shared render dispatch
 %% ---------------------------------------------------------------------------
 
--doc "Map a page to its freshly-gathered data, rendered to the live region inner.".
+-doc """
+Map a page to its freshly-gathered data, rendered to the live region inner.
+
+Shigoto raises `{shigoto_config, {invalid, Setting, Value}}` where it reads a
+setting it cannot use. The region then names the setting instead of the page
+failing.
+""".
 -spec page_inner(atom(), term()) -> iodata().
-page_inner(overview, _) ->
+page_inner(Page, Filters) ->
+    try
+        inner(Page, Filters)
+    catch
+        error:{shigoto_config, {invalid, Setting, _Value}} when is_atom(Setting) ->
+            shigoto_board_html:invalid_setting_html(Setting)
+    end.
+
+-spec inner(atom(), term()) -> iodata().
+inner(overview, _) ->
     Counts = ok_map(shigoto_dashboard:job_counts()),
     Queues = ok_list(shigoto_dashboard:queue_stats()),
     Workers = ok_list(shigoto_dashboard:worker_stats()),
     Stale = ok_list(shigoto_dashboard:stale_jobs()),
     shigoto_board_html:overview_html(Counts, Queues, Workers, length(Stale));
-page_inner(queues, _) ->
+inner(queues, _) ->
     shigoto_board_html:queues_html(ok_list(shigoto_dashboard:queue_stats()));
-page_inner(workers, _) ->
+inner(workers, _) ->
     shigoto_board_html:workers_html(ok_list(shigoto_dashboard:worker_stats()));
-page_inner(batches, _) ->
+inner(batches, _) ->
     shigoto_board_html:batches_html(ok_list(shigoto_dashboard:batch_stats()));
-page_inner(failures, _) ->
+inner(failures, _) ->
     shigoto_board_html:failures_html(ok_list(shigoto_dashboard:stale_jobs()));
-page_inner(dlq, _) ->
+inner(dlq, _) ->
     Discarded = ok_list(
         shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => ?PAGE_SIZE})
     ),
     shigoto_board_html:dlq_html(Discarded);
-page_inner(cron, _) ->
+inner(cron, _) ->
     shigoto_board_html:cron_html(shigoto_config:cron_entries());
-page_inner(jobs, Filters) when is_map(Filters) ->
+inner(jobs, Filters) when is_map(Filters) ->
     Jobs = ok_list(shigoto_dashboard:search_jobs(search_map(Filters))),
     shigoto_board_html:jobs_html(Jobs, Filters).
 

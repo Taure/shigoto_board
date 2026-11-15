@@ -61,7 +61,8 @@ controller_test_() ->
         fun index_returns_full_page/0,
         fun jobs_uses_qs_filters/0,
         fun page_inner_survives_dashboard_error/0,
-        fun dlq_queries_discarded_state/0
+        fun dlq_queries_discarded_state/0,
+        fun an_invalid_shigoto_setting_is_named_on_the_page/0
     ]}.
 
 setup() ->
@@ -137,3 +138,23 @@ dlq_queries_discarded_state() ->
             History
         )
     ).
+
+an_invalid_shigoto_setting_is_named_on_the_page() ->
+    Refused = fun() -> error({shigoto_config, {invalid, pool, ~"<script>alert(1)</script>"}}) end,
+    meck:expect(shigoto_dashboard, queue_stats, Refused),
+    meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> Refused() end),
+    Alert = ~"<div class=\"alert alert-red\">The Shigoto setting pool is invalid.",
+    [
+        begin
+            Inner = iolist_to_binary(?M:page_inner(Page, Filters)),
+            ?assertMatch({Page, <<Alert:(byte_size(Alert))/binary, _/binary>>}, {Page, Inner}),
+            ?assertEqual({Page, nomatch}, {Page, binary:match(Inner, ~"script")})
+        end
+     || {Page, Filters} <- [
+            {overview, undefined}, {queues, undefined}, {jobs, #{}}, {dlq, undefined}
+        ]
+    ],
+    {status, 200, _Headers, Body, _Req} = ?M:queues(#{}),
+    ?assertNotEqual(nomatch, binary:match(Body, Alert)),
+    meck:expect(shigoto_dashboard, queue_stats, fun() -> error(badarg) end),
+    ?assertError(badarg, ?M:page_inner(queues, undefined)).

@@ -207,6 +207,10 @@ expressions at runtime; inline scripts stay blocked. The stylesheet and
 - **Failures** - Stale (zombie) jobs with heartbeat detail
 - **Dead-Letter** - Discarded jobs with per-job and bulk redrive (retry)
 
+While Shigoto refuses one of its own settings (it raises
+`{shigoto_config, {invalid, Setting, Value}}` where the setting is read), a page
+names the setting in place of its tables. The value is not shown.
+
 ## How it works
 
 Each page server-renders a first-paint snapshot, then a `data-init` SSE stream
