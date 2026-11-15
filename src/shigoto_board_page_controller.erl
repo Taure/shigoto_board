@@ -42,28 +42,38 @@ A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
 heartbeat(_Req) ->
     {status, 200}.
 
+-type page() :: {status, 200, map(), binary(), map()}.
+
+-spec index(map()) -> page().
 index(Req) ->
     full(Req, ~"", stream_path(~"overview"), inner_for(Req, overview, undefined)).
 
+-spec queues(map()) -> page().
 queues(Req) ->
     full(Req, ~"queues", stream_path(~"queues"), inner_for(Req, queues, undefined)).
 
+-spec workers(map()) -> page().
 workers(Req) ->
     full(Req, ~"workers", stream_path(~"workers"), inner_for(Req, workers, undefined)).
 
+-spec batches(map()) -> page().
 batches(Req) ->
     full(Req, ~"batches", stream_path(~"batches"), inner_for(Req, batches, undefined)).
 
+-spec failures(map()) -> page().
 failures(Req) ->
     full(Req, ~"failures", stream_path(~"failures"), inner_for(Req, failures, undefined)).
 
+-spec dlq(map()) -> page().
 dlq(Req) ->
     full(Req, ~"dlq", stream_path(~"dlq"), inner_for(Req, dlq, undefined)).
 
+-spec cron(map()) -> page().
 cron(Req) ->
     %% Static page - cron entries are config, not runtime state.
     full(Req, ~"cron", none, inner_for(Req, cron, undefined)).
 
+-spec jobs(map()) -> page() | {status, 400}.
 jobs(Req) ->
     case filters_from_request(Req) of
         {ok, Filters} ->

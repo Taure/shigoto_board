@@ -51,21 +51,29 @@ again before its next frame (`shigoto_board_poller:acted/0`).
 
 -define(SCAN_PAGES, 10).
 
+-type answer() :: {status, 400 | 403 | 404} | {status, 200, map(), binary()}.
+
+-spec pause_queue(map()) -> answer().
 pause_queue(Req) ->
     verified(Req, fun() -> queue_action(Req, ~"pause", fun shigoto:pause_queue/1) end).
 
+-spec resume_queue(map()) -> answer().
 resume_queue(Req) ->
     verified(Req, fun() -> queue_action(Req, ~"resume", fun shigoto:resume_queue/1) end).
 
+-spec retry(map()) -> answer().
 retry(Req) ->
     verified(Req, fun() -> job_action(Req, ~"retry", fun shigoto:retry/2) end).
 
+-spec cancel(map()) -> answer().
 cancel(Req) ->
     verified(Req, fun() -> job_action(Req, ~"cancel", fun shigoto:cancel/2) end).
 
+-spec redrive(map()) -> answer().
 redrive(Req) ->
     verified(Req, fun() -> redrive_job(Req) end).
 
+-spec redrive_all(map()) -> answer().
 redrive_all(Req) ->
     verified(Req, fun() ->
         case shigoto_board_page_controller:request_qs(Req) of

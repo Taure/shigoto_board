@@ -60,6 +60,8 @@ register() ->
     nova_handlers:register_handler(stream, fun ?MODULE:handle_stream/3).
 
 %% Nova controller: GET <prefix>/sse/:page
+-spec stream(map()) ->
+    {stream, 200, map(), pid()} | {status, 400 | 404} | {status, 503, map()}.
 stream(Req) ->
     Name = maps:get(~"page", maps:get(bindings, Req, #{}), undefined),
     case ?PAGES of
@@ -85,6 +87,7 @@ subscribe(View, Client) ->
             {status, 503, #{~"retry-after" => ~"5"}}
     end.
 
+-spec handle_stream({stream, pos_integer(), map(), pid()}, term(), map()) -> no_return().
 handle_stream({stream, Code, Headers, Poller}, _Callback, Req0) ->
     Now = erlang:monotonic_time(millisecond),
     Monitor = erlang:monitor(process, Poller),
