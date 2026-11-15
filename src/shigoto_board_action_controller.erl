@@ -36,9 +36,10 @@ Nothing from the request is trusted. A request the host's auth hook marked
 read-only is answered 403 (`shigoto_board_auth:role/1`). Every action then passes
 `shigoto_board_csrf:verify/1` (403 otherwise); then a queue name must be one of
 the queues Shigoto is configured to run (404), a job id must be a positive
-integer, the query string must parse and none of its names or values may hold
-a control character (400), or the request is answered without touching
-Shigoto.
+integer, and the query string of a retry, a cancel and "Redrive all", the
+actions that read it, must parse and hold no control character in a name or a
+value (400), or the request is answered without touching Shigoto. Pausing or
+resuming a queue and redriving one job do not read the query string.
 
 After an action every open live stream asks the host's auth hook about itself
 again before its next frame (`shigoto_board_poller:acted/0`).
