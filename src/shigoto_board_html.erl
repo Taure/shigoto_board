@@ -17,7 +17,9 @@ Job rows are data an attacker may control (worker and queue names, args, tags,
 errors, meta), so three rules hold for everything rendered here:
 
 - Every dynamic value is HTML-escaped where it is written out (`text/1`,
-  `esc/1`), whatever its type.
+  `esc/1`), whatever its type. That includes carriage returns and line feeds,
+  which are written as `&#13;` and `&#10;`: the markup is sent over SSE, where
+  either one ends a line.
 - A job's `args`, `meta` and error text pass through
   `shigoto_board_redact:job/1` before they are written out.
 - No dynamic value is ever part of a Datastar expression. Datastar evaluates
@@ -1059,28 +1061,26 @@ format_errors(_) ->
 
 %% HTML-escape for element bodies and double-quoted attribute values. This is
 %% not enough for a Datastar expression: see the moduledoc.
+%%
+%% CR and LF are written as character references. The browser reads the same
+%% text, and the markup of a value never holds a line break of its own, so
+%% where an SSE line ends does not depend on what a value contains.
 -spec esc(iodata()) -> binary().
 esc(Bin) when is_binary(Bin) ->
-    binary:replace(
-        binary:replace(
-            binary:replace(
-                binary:replace(
-                    binary:replace(Bin, ~"&", ~"&amp;", [global]),
-                    ~"<",
-                    ~"&lt;",
-                    [global]
-                ),
-                ~">",
-                ~"&gt;",
-                [global]
-            ),
-            ~"\"",
-            ~"&quot;",
-            [global]
-        ),
-        ~"'",
-        ~"&#39;",
-        [global]
-    );
+    escaped(Bin, [
+        {~"&", ~"&amp;"},
+        {~"<", ~"&lt;"},
+        {~">", ~"&gt;"},
+        {~"\"", ~"&quot;"},
+        {~"'", ~"&#39;"},
+        {~"\r", ~"&#13;"},
+        {~"\n", ~"&#10;"}
+    ]);
 esc(IoList) when is_list(IoList) ->
     esc(iolist_to_binary(IoList)).
+
+-spec escaped(binary(), [{binary(), binary()}]) -> binary().
+escaped(Bin, []) ->
+    Bin;
+escaped(Bin, [{Char, Reference} | Rest]) ->
+    escaped(binary:replace(Bin, Char, Reference, [global]), Rest).

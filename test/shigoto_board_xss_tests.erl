@@ -125,9 +125,10 @@ jobs_page(Qs) ->
     meck:new(shigoto_dashboard, [non_strict]),
     meck:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
     try
-        {status, 200, _Headers, Body, _Req} =
-            shigoto_board_page_controller:jobs(#{qs => cow_qs:qs(Qs)}),
-        Body
+        case shigoto_board_page_controller:jobs(#{qs => cow_qs:qs(Qs)}) of
+            {status, 200, _Headers, Body, _Req} -> Body;
+            {status, 400} -> ~""
+        end
     after
         meck:unload(shigoto_dashboard)
     end.

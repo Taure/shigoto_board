@@ -3,7 +3,7 @@
 The board's live transport: one SSE stream per open page.
 
 `stream/1` is a normal Nova controller. It answers 404 for a page that has no
-live region and 503 when `max_streams` streams are already open; otherwise it
+live region, 400 for a query string with a control character in it and 503 when `max_streams` streams are already open; otherwise it
 subscribes to `m:shigoto_board_poller` and returns `{stream, Code, Headers,
 Source}`. That tuple is picked up by a return-handler we register
 (`handle_stream/3`), which `stream_reply`s the SSE headers and then **holds the
@@ -42,8 +42,13 @@ register() ->
 stream(Req) ->
     Name = maps:get(~"page", maps:get(bindings, Req, #{}), undefined),
     case ?PAGES of
-        #{Name := Page} -> subscribe({Page, filters(Page, Req)});
-        _ -> {status, 404}
+        #{Name := Page} ->
+            case filters(Page, Req) of
+                {ok, Filters} -> subscribe({Page, Filters});
+                {error, control_character} -> {status, 400}
+            end;
+        _ ->
+            {status, 404}
     end.
 
 subscribe(View) ->
@@ -97,7 +102,7 @@ finish(Req) ->
 filters(jobs, Req) ->
     shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req));
 filters(_Page, _Req) ->
-    undefined.
+    {ok, undefined}.
 
 headers() ->
     maps:from_list(datastar:sse_headers()).

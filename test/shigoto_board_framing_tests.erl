@@ -1,0 +1,360 @@
+-module(shigoto_board_framing_tests).
+-moduledoc """
+Sends every live view and every action response through an SSE reader, with
+values that hold line breaks in every field a row, a filter or a reason can
+carry, and checks what a browser would receive: the board's own
+`datastar-patch-elements` events, whole, and nothing else.
+""".
+-include_lib("eunit/include/eunit.hrl").
+
+-define(POLLER, shigoto_board_poller).
+-define(SERVER, shigoto_board_test_server).
+-define(SSE, shigoto_board_test_sse).
+-define(ACTIONS, shigoto_board_action_controller).
+-define(ELEMENTS, ~"datastar-patch-elements").
+-define(VIEWS, [overview, queues, workers, jobs, batches, failures, dlq]).
+
+%% ---------------------------------------------------------------------------
+%% the frames the poller sends
+%% ---------------------------------------------------------------------------
+
+live_view_test_() ->
+    {setup, fun start/0, fun stop/1, fun(_) ->
+        [
+            {timeout, 120, fun() ->
+                [a_view_is_one_whole_event(Page, Text) || Text <- ?SSE:texts()]
+            end}
+         || Page <- ?VIEWS
+        ]
+    end}.
+
+a_view_is_one_whole_event(Page, Text) ->
+    rows_hold(Text),
+    Filters = filters(Page, Text),
+    Viewer = viewer({Page, Filters}),
+    ?POLLER ! tick,
+    Frame = frame_from(Viewer),
+    exit(Viewer, kill),
+    Inner = iolist_to_binary(shigoto_board_page_controller:page_inner(Page, Filters)),
+    ?assertEqual({Page, Text, nomatch}, {Page, Text, binary:match(Frame, ~"\r")}),
+    ?assertEqual(
+        {Page, Text, [
+            #{
+                type => ?ELEMENTS,
+                id => ~"",
+                retry => undefined,
+                fields => #{
+                    ~"selector" => ~"#page",
+                    ~"mode" => ~"inner",
+                    ~"elements" => ?SSE:as_received(Inner)
+                }
+            }
+        ]},
+        {Page, Text, received(Frame)}
+    ).
+
+%% ---------------------------------------------------------------------------
+%% the response to an action
+%% ---------------------------------------------------------------------------
+
+action_test_() ->
+    {setup, fun start/0, fun stop/1, fun(_) ->
+        [
+            {timeout, 120, fun() ->
+                [an_action_answers_its_two_events(Action, Req, Text) || Text <- ?SSE:texts()]
+            end}
+         || {Action, Req} <- actions()
+        ]
+    end}.
+
+an_action_answers_its_two_events(Action, Req, Text) ->
+    rows_hold(Text),
+    {status, 200, _Headers, Body} = ?ACTIONS:Action(Req),
+    ?assertEqual({Action, Text, nomatch}, {Action, Text, binary:match(Body, ~"\r")}),
+    ?assertMatch(
+        {Action, Text, [
+            #{type := ?ELEMENTS, id := ~"", retry := undefined, fields := Notice},
+            #{
+                type := ?ELEMENTS,
+                id := ~"",
+                retry := undefined,
+                fields := #{~"selector" := ~"#page", ~"mode" := ~"inner", ~"elements" := _}
+            }
+        ]} when map_size(Notice) =:= 1 andalso is_map_key(~"elements", Notice),
+        {Action, Text, received(Body)}
+    ),
+    [#{fields := #{~"elements" := NoticeHtml}}, #{fields := Page}] = received(Body),
+    ?assertEqual(3, map_size(Page)),
+    ?assertMatch(
+        <<"<div id=\"notice\"><div class=\"alert alert-red\">Could not ", _/binary>>, NoticeHtml
+    ),
+    ?assertEqual(nomatch, binary:match(NoticeHtml, ~"\n")).
+
+actions() ->
+    [
+        {pause_queue, action_req(#{~"queue" => ~"default"})},
+        {resume_queue, action_req(#{~"queue" => ~"default"})},
+        {retry, action_req(#{~"id" => ~"42"})},
+        {cancel, action_req(#{~"id" => ~"7"})},
+        {redrive, action_req(#{~"id" => ~"11"})},
+        {redrive_all, action_req(#{})}
+    ].
+
+action_req(Bindings) ->
+    Token = binary:copy(~"t", 43),
+    #{
+        bindings => Bindings,
+        qs => ~"state=retryable&page=2",
+        headers => #{
+            ~"host" => ~"board.test",
+            ~"sec-fetch-site" => ~"same-origin",
+            ~"cookie" => <<"shigoto_board_csrf=", Token/binary>>,
+            ~"x-csrf-token" => Token
+        }
+    }.
+
+%% ---------------------------------------------------------------------------
+%% over HTTP
+%% ---------------------------------------------------------------------------
+
+http_test_() ->
+    {setup, fun() -> ?SERVER:start([{prefix, ~"/shigoto"}, {auth, none}, {refresh_ms, 30}]) end,
+        fun ?SERVER:stop/1, fun(Server) ->
+            [
+                {"a control character in the query string is refused", fun() ->
+                    control_characters_are_refused(Server)
+                end},
+                {"a control character in a queue name is refused", fun() ->
+                    control_character_in_a_queue_name(Server)
+                end},
+                {"a filter that reads like an SSE field stays inside its event", fun() ->
+                    field_like_filter(Server)
+                end}
+            ]
+        end}.
+
+control_characters_are_refused(Server) ->
+    Queries =
+        [
+            <<Name/binary, "=", Before/binary, Byte/binary, After/binary>>
+         || Name <- [~"queue", ~"worker", ~"state", ~"page", ~"sort", ~"q"],
+            Byte <- [~"%0D", ~"%0A", ~"%0D%0A", ~"%00", ~"%09", ~"%1B", ~"%1F", ~"%7F"],
+            {Before, After} <- [{~"", ~""}, {~"x", ~"y"}]
+        ] ++ [~"que%0Due=x", ~"%0A", ~"queue=ok&other=%0D", ~"queue=ok&%7F"],
+    [
+        begin
+            ?assertEqual({Query, 400}, {Query, status(Server, [~"GET /shigoto/jobs?", Query])}),
+            ?assertEqual(
+                {Query, 400}, {Query, status(Server, [~"GET /shigoto/sse/jobs?", Query])}
+            ),
+            ?assertEqual(
+                {Query, 400}, {Query, status(Server, [~"POST /shigoto/jobs/7/retry?", Query])}
+            ),
+            ?assertEqual(
+                {Query, 400}, {Query, status(Server, [~"POST /shigoto/jobs/7/cancel?", Query])}
+            )
+        end
+     || Query <- Queries
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto_dashboard, search_jobs, '_')),
+    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')),
+    ?assertEqual(0, ?POLLER:stream_count()).
+
+control_character_in_a_queue_name(Server) ->
+    [
+        ?assertEqual(
+            {Name, Verb, 400},
+            {Name, Verb, status(Server, [~"POST /shigoto/queues/", Name, ~"/", Verb])}
+        )
+     || Name <- [~"default%0D", ~"%0Adefault", ~"de%00fault", ~"default%7F", ~"%0D%0A"],
+        Verb <- [~"pause", ~"resume"]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(0, meck:num_calls(shigoto, resume_queue, '_')).
+
+field_like_filter(Server) ->
+    Query = ~"queue=event%3A%20datastar-patch-signals&worker=data%3A%20signals%20%7B%7D",
+    ?assertEqual(200, status(Server, [~"GET /shigoto/jobs?", Query])),
+    Socket = ?SERVER:open(Server, [
+        ~"GET /shigoto/sse/jobs?", Query, ~" HTTP/1.1\r\nhost: board.test\r\n\r\n"
+    ]),
+    {open, Bytes} = ?SERVER:read(Socket, 300),
+    ok = gen_tcp:close(Socket),
+    [_Head, Chunked] = binary:split(Bytes, ~"\r\n\r\n"),
+    Events = received(?SSE:unchunked(Chunked)),
+    ?assertMatch([_ | _], Events),
+    [
+        ?assertMatch(
+            #{
+                type := ?ELEMENTS,
+                fields := #{~"selector" := ~"#page", ~"mode" := ~"inner", ~"elements" := _}
+            } when map_size(Fields) =:= 3,
+            Event
+        )
+     || #{fields := Fields} = Event <- Events
+    ].
+
+status(Server, Line) ->
+    Token = binary:copy(~"t", 43),
+    ?SERVER:status(
+        ?SERVER:request(Server, [Line, ~" HTTP/1.1"], [
+            {~"cookie", <<"shigoto_board_csrf=", Token/binary>>},
+            {~"x-csrf-token", Token},
+            {~"sec-fetch-site", ~"same-origin"},
+            {~"content-length", ~"0"}
+        ])
+    ).
+
+%% ---------------------------------------------------------------------------
+%% fixtures
+%% ---------------------------------------------------------------------------
+
+start() ->
+    application:set_env(shigoto_board, prefix, ~"/shigoto"),
+    application:set_env(shigoto_board, refresh_ms, 600000),
+    application:set_env(shigoto_board, max_streams, 10),
+    #{level := Level} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, critical),
+    meck:new([shigoto, shigoto_config, shigoto_dashboard], [non_strict, no_link]),
+    meck:expect(shigoto_config, pool, 0, test_pool),
+    meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
+    meck:expect(shigoto_config, fanout_queues, 0, []),
+    meck:expect(shigoto_config, encryption_keys, 0, []),
+    meck:expect(shigoto_config, encryption_key, 0, undefined),
+    meck:expect(shigoto_config, cron_entries, fun() -> [{text(), text(), text(), #{}}] end),
+    meck:expect(shigoto, pause_queue, fun(_Queue) -> failed() end),
+    meck:expect(shigoto, resume_queue, fun(_Queue) -> failed() end),
+    meck:expect(shigoto, retry, fun(_Pool, _Id) -> failed() end),
+    meck:expect(shigoto, cancel, fun(_Pool, _Id) -> failed() end),
+    meck:expect(shigoto, retry_by, fun(_Pool, _Filters) -> failed() end),
+    meck:expect(shigoto_dashboard, job_counts, fun() -> {ok, counts(text())} end),
+    meck:expect(shigoto_dashboard, queue_stats, fun() ->
+        {ok, [(counts(text()))#{queue => text(), other => 2, is_paused => text()}]}
+    end),
+    meck:expect(shigoto_dashboard, worker_stats, fun() ->
+        {ok, [(counts(text()))#{worker => text(), total => text()}]}
+    end),
+    meck:expect(shigoto_dashboard, batch_stats, fun() -> {ok, [batch(text())]} end),
+    meck:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [job(text(), ~"executing")]} end),
+    meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, jobs(text())} end),
+    {ok, Poller} = ?POLLER:start_link(),
+    true = unlink(Poller),
+    {Poller, Level}.
+
+stop({Poller, Level}) ->
+    ok = gen_server:stop(Poller),
+    meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
+    [
+        application:unset_env(shigoto_board, Key)
+     || Key <- [prefix, refresh_ms, max_streams, framing_test_text]
+    ],
+    ok = logger:set_primary_config(level, Level).
+
+%% The mocks read the text from the application env, so a case changes one
+%% value and not twelve expectations.
+rows_hold(Text) ->
+    application:set_env(shigoto_board, framing_test_text, Text).
+
+text() ->
+    {ok, Text} = application:get_env(shigoto_board, framing_test_text),
+    Text.
+
+failed() ->
+    {error, binary_to_atom(text())}.
+
+counts(Text) ->
+    #{
+        available => Text,
+        executing => Text,
+        retryable => Text,
+        completed => Text,
+        discarded => Text,
+        cancelled => Text
+    }.
+
+batch(Text) ->
+    #{
+        id => Text,
+        callback_worker => Text,
+        state => Text,
+        total_jobs => 4,
+        completed_jobs => 1,
+        discarded_jobs => 1
+    }.
+
+jobs(Text) ->
+    [
+        job(Text, State)
+     || State <- [~"available", ~"executing", ~"retryable", ~"discarded", ~"cancelled", Text]
+    ] ++
+        [
+            (job(Text, ~"discarded"))#{
+                args => #{Text => Text},
+                meta => #{Text => [Text]},
+                tags => Text,
+                errors => Text
+            },
+            (job(Text, ~"retryable"))#{args => Text, meta => Text}
+        ].
+
+job(Text, State) ->
+    #{
+        id => 7,
+        worker => Text,
+        queue => Text,
+        state => State,
+        node => Text,
+        attempt => Text,
+        max_attempts => Text,
+        progress => Text,
+        inserted_at => Text,
+        scheduled_at => Text,
+        attempted_at => Text,
+        completed_at => Text,
+        discarded_at => Text,
+        heartbeat_at => Text,
+        args => iolist_to_binary(json:encode(#{Text => Text})),
+        meta => iolist_to_binary(json:encode(#{Text => [Text]})),
+        tags => [Text, Text],
+        errors => [
+            #{~"attempt" => Text, ~"error" => Text},
+            #{attempt => 2, error => Text},
+            #{~"attempt" => 3, ~"error" => Text, ~"snoozed" => Text},
+            Text
+        ]
+    }.
+
+filters(jobs, Text) ->
+    #{filter_state => Text, filter_queue => Text, filter_worker => Text, page => 2};
+filters(_Page, _Text) ->
+    undefined.
+
+viewer(View) ->
+    Test = self(),
+    Pid = spawn(fun() ->
+        Test ! {subscribed, self(), ?POLLER:subscribe(View)},
+        receive
+            {shigoto_board_frame, Frame} -> Test ! {frame, self(), Frame}
+        end,
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {subscribed, Pid, {ok, _Poller}} -> Pid
+    after 2000 -> error(viewer_did_not_subscribe)
+    end.
+
+frame_from(Viewer) ->
+    receive
+        {frame, Viewer, Frame} -> Frame
+    after 5000 -> error(no_frame)
+    end.
+
+received(Stream) ->
+    [
+        Event#{fields => ?SSE:fields(Data)}
+     || #{data := Data} = Event0 <- ?SSE:events(Stream),
+        Event <- [maps:remove(data, Event0)]
+    ].

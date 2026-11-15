@@ -18,8 +18,9 @@ of the reason, never its values. The same is logged as
 
 Nothing from the request is trusted. Every action first passes
 `shigoto_board_csrf:verify/1` (403 otherwise); then a queue name must be one of
-the queues Shigoto is configured to run and a job id must be a positive
-integer, or the request is answered without touching Shigoto.
+the queues Shigoto is configured to run (404), a job id must be a positive
+integer and no name or value of the query string may hold a control character
+(400), or the request is answered without touching Shigoto.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -94,6 +95,8 @@ redrive_job(Req) ->
 
 queue_action(Req, Verb, Fun) ->
     case queue(Req) of
+        {error, control_character} ->
+            {status, 400};
         {ok, Queue} ->
             Notice =
                 case outcome(fun() -> Fun(Queue) end) of
@@ -108,15 +111,14 @@ queue_action(Req, Verb, Fun) ->
     end.
 
 job_action(Req, Verb, Fun) ->
-    case job_id(Req) of
-        {ok, Id} ->
+    case {job_id(Req), shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req))} of
+        {{ok, Id}, {ok, Filters}} ->
             Notice = notice(
                 [Verb, ~" job ", integer_to_binary(Id)],
                 outcome(fun() -> Fun(shigoto_config:pool(), Id) end)
             ),
-            Filters = shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req)),
             oneshot(Notice, shigoto_board_page_controller:page_inner(jobs, Filters));
-        error ->
+        _ ->
             {status, 400}
     end.
 
@@ -182,18 +184,25 @@ why(unknown) -> ~"it failed for a reason the board does not know".
 
 %% The name arrives percent-encoded in a path segment and is only acted on
 %% when it is one of the queues Shigoto is configured to run.
--spec queue(map()) -> {ok, binary()} | error.
+-spec queue(map()) -> {ok, binary()} | {error, control_character} | error.
 queue(Req) ->
     try uri_string:percent_decode(binding(~"queue", Req)) of
         Name when is_binary(Name) ->
-            case lists:member(Name, shigoto_board:queue_names()) of
-                true -> {ok, Name};
-                false -> error
+            case shigoto_board_page_controller:has_control_character(Name) of
+                true -> {error, control_character};
+                false -> configured_queue(Name)
             end;
         _ ->
             error
     catch
         _:_ -> error
+    end.
+
+-spec configured_queue(binary()) -> {ok, binary()} | error.
+configured_queue(Name) ->
+    case lists:member(Name, shigoto_board:queue_names()) of
+        true -> {ok, Name};
+        false -> error
     end.
 
 -spec job_id(map()) -> {ok, pos_integer()} | error.

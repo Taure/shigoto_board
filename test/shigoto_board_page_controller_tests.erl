@@ -8,39 +8,62 @@
 %% ---------------------------------------------------------------------------
 
 filters_from_qs_defaults_test() ->
-    F = ?M:filters_from_qs([]),
+    {ok, F} = ?M:filters_from_qs([]),
     ?assertEqual(~"", maps:get(filter_state, F)),
     ?assertEqual(~"", maps:get(filter_queue, F)),
     ?assertEqual(~"", maps:get(filter_worker, F)),
     ?assertEqual(1, maps:get(page, F)).
 
 filters_from_qs_parses_test() ->
-    F = ?M:filters_from_qs([{~"state", ~"retryable"}, {~"queue", ~"mailers"}, {~"page", ~"3"}]),
+    {ok, F} = ?M:filters_from_qs([
+        {~"state", ~"retryable"}, {~"queue", ~"mailers"}, {~"page", ~"3"}
+    ]),
     ?assertEqual(~"retryable", maps:get(filter_state, F)),
     ?assertEqual(~"mailers", maps:get(filter_queue, F)),
     ?assertEqual(3, maps:get(page, F)).
 
 filters_from_qs_bad_page_defaults_to_one_test() ->
-    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"nope"}]))),
-    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"0"}]))).
+    ?assertEqual(1, page([{~"page", ~"nope"}])),
+    ?assertEqual(1, page([{~"page", ~"0"}])).
 
 filters_from_qs_drops_unusable_values_test() ->
     Long = binary:copy(~"q", 256),
-    F = ?M:filters_from_qs([
+    {ok, F} = ?M:filters_from_qs([
         {~"state", ~"available' OR 1=1"}, {~"queue", Long}, {~"worker", <<255, 254>>}
     ]),
     ?assertEqual(~"", maps:get(filter_state, F)),
     ?assertEqual(~"", maps:get(filter_queue, F)),
     ?assertEqual(~"", maps:get(filter_worker, F)),
-    ?assertEqual(
-        binary:copy(~"q", 255),
-        maps:get(filter_queue, ?M:filters_from_qs([{~"queue", binary:copy(~"q", 255)}]))
-    ).
+    {ok, Kept} = ?M:filters_from_qs([{~"queue", binary:copy(~"q", 255)}]),
+    ?assertEqual(binary:copy(~"q", 255), maps:get(filter_queue, Kept)).
+
+filters_from_qs_refuses_control_characters_test() ->
+    [
+        ?assertEqual(
+            {Name, Value, {error, control_character}},
+            {Name, Value, ?M:filters_from_qs([{~"page", ~"1"}, {Name, Value}])}
+        )
+     || Name <- [~"state", ~"queue", ~"worker", ~"page", ~"sort", ~"anything"],
+        Value <- [
+            ~"\r", ~"\n", ~"a\r\nb", <<"a", 0>>, ~"\t", <<16#1F>>, <<16#7F>>, <<"x", 16#1B, "[0m">>
+        ]
+    ],
+    ?assertEqual({error, control_character}, ?M:filters_from_qs([{~"na\rme", ~"v"}])),
+    ?assertEqual({error, control_character}, ?M:filters_from_qs([{~"na\nme", true}])),
+    ?assertMatch({ok, _}, ?M:filters_from_qs([{~"queue", ~"a b~\x{20AC}"}, {~"flag", true}])).
+
+a_refused_query_string_renders_nothing_test() ->
+    ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"queue=a%0Db"})),
+    ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"page=1&x=%00"})).
 
 filters_from_qs_caps_the_page_test() ->
-    ?assertEqual(100000, maps:get(page, ?M:filters_from_qs([{~"page", ~"999999"}]))),
-    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"99999999999999999999"}]))),
-    ?assertEqual(1, maps:get(page, ?M:filters_from_qs([{~"page", ~"-3"}]))).
+    ?assertEqual(100000, page([{~"page", ~"999999"}])),
+    ?assertEqual(1, page([{~"page", ~"99999999999999999999"}])),
+    ?assertEqual(1, page([{~"page", ~"-3"}])).
+
+page(Qs) ->
+    {ok, #{page := Page}} = ?M:filters_from_qs(Qs),
+    Page.
 
 page_atom_maps_known_pages_test() ->
     ?assertEqual(overview, ?M:page_atom(~"overview")),

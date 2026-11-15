@@ -20,7 +20,8 @@ live patches always agree. Cron is a static page (no stream).
     dlq/1,
     page_inner/2,
     page_atom/1,
-    filters_from_qs/1
+    filters_from_qs/1,
+    has_control_character/1
 ]).
 
 -define(PAGE_SIZE, 25).
@@ -57,8 +58,12 @@ cron(Req) ->
     full(Req, ~"cron", none, page_inner(cron, undefined)).
 
 jobs(Req) ->
-    Filters = filters_from_qs(cowboy_req:parse_qs(Req)),
-    full(Req, ~"jobs", jobs_stream_path(Filters), page_inner(jobs, Filters)).
+    case filters_from_qs(cowboy_req:parse_qs(Req)) of
+        {ok, Filters} ->
+            full(Req, ~"jobs", jobs_stream_path(Filters), page_inner(jobs, Filters));
+        {error, control_character} ->
+            {status, 400}
+    end.
 
 %% ---------------------------------------------------------------------------
 %% shared render dispatch
@@ -122,15 +127,35 @@ page_atom(_) -> overview.
 %% jobs filters <-> query string
 %% ---------------------------------------------------------------------------
 
--doc "Parse the jobs filter/page state from a parsed query string.".
--spec filters_from_qs([{binary(), binary() | true}]) -> map().
+-doc """
+Parse the jobs filter/page state from a parsed query string.
+
+A query string with a control character (a byte below 0x20, or 0x7F) in any
+name or value is refused, known parameter or not: nothing of it is rendered.
+""".
+-spec filters_from_qs([{binary(), binary() | true}]) ->
+    {ok, map()} | {error, control_character}.
 filters_from_qs(Qs) ->
-    #{
-        filter_state => state_filter(qs_val(~"state", Qs)),
-        filter_queue => text_filter(qs_val(~"queue", Qs)),
-        filter_worker => text_filter(qs_val(~"worker", Qs)),
-        page => qs_page(Qs)
-    }.
+    case [Pair || Pair <- Qs, has_control_character(Pair)] of
+        [] ->
+            {ok, #{
+                filter_state => state_filter(qs_val(~"state", Qs)),
+                filter_queue => text_filter(qs_val(~"queue", Qs)),
+                filter_worker => text_filter(qs_val(~"worker", Qs)),
+                page => qs_page(Qs)
+            }};
+        _ ->
+            {error, control_character}
+    end.
+
+-doc "Whether `Value` holds a byte below 0x20, or 0x7F.".
+-spec has_control_character(binary() | true | {binary(), binary() | true}) -> boolean().
+has_control_character({Name, Value}) ->
+    has_control_character(Name) orelse has_control_character(Value);
+has_control_character(true) ->
+    false;
+has_control_character(Value) when is_binary(Value) ->
+    <<<<Byte>> || <<Byte>> <= Value, Byte < 16#20 orelse Byte =:= 16#7F>> =/= <<>>.
 
 state_filter(State) ->
     case lists:member(State, ?STATES) of

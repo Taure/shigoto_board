@@ -15,6 +15,8 @@ action_test_() ->
         fun redrive_bad_job_id_is_rejected/0,
         fun unknown_queue_is_rejected/0,
         fun queue_name_is_percent_decoded/0,
+        fun a_control_character_in_a_queue_name_is_refused/0,
+        fun a_control_character_in_the_query_string_is_refused/0,
         fun fanout_queue_is_accepted/0,
         fun job_id_must_be_a_positive_integer/0,
         fun unverified_request_never_reaches_shigoto/0,
@@ -118,7 +120,6 @@ unknown_queue_is_rejected() ->
             ~"nope",
             ~"",
             ~"Default",
-            ~"default%00",
             ~"default/../mailers",
             ~"x%27%29%3Balert%281%29%3B%2F%2F",
             ~"%zz",
@@ -134,6 +135,22 @@ queue_name_is_percent_decoded() ->
     meck:expect(shigoto_config, queues, 0, [{~"nightly reports/eu", 1}]),
     {status, 200, _, _} = ?M:pause_queue(req(#{~"queue" => ~"nightly%20reports%2Feu"}, ~"")),
     ?assertEqual(~"nightly reports/eu", meck:capture(first, shigoto, pause_queue, ['_'], 1)).
+
+a_control_character_in_a_queue_name_is_refused() ->
+    [
+        ?assertEqual({Name, {status, 400}}, {Name, ?M:Action(req(#{~"queue" => Name}, ~""))})
+     || Name <- [~"default%00", ~"default%0D", ~"%0Adefault", ~"default%7F", ~"de%09fault"],
+        Action <- [pause_queue, resume_queue]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+a_control_character_in_the_query_string_is_refused() ->
+    [
+        ?assertEqual({Qs, {status, 400}}, {Qs, ?M:Action(req(#{~"id" => ~"42"}, Qs))})
+     || Qs <- [~"queue=a%0Db", ~"worker=%0A", ~"state=%00", ~"page=1%7F", ~"other=%1F", ~"%0D=1"],
+        Action <- [retry, cancel]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
 
 fanout_queue_is_accepted() ->
     {status, 200, _, _} = ?M:resume_queue(req(#{~"queue" => ~"broadcast"}, ~"")),
