@@ -427,6 +427,61 @@ runs_are_shown_with_what_is_left_test_() ->
             end}
         ].
 
+%% How long ago a job was inserted, whatever form the time arrives in: a UTC
+%% tuple, or text with `Z`, an offset, the offset PostgreSQL prints, or none.
+how_long_ago_test_() ->
+    [
+        {
+            iolist_to_binary([Form, ~", ", integer_to_binary(Seconds), ~" s"]),
+            {timeout, 30, fun() ->
+                ?assertEqual({Shown, true}, same_second(Seconds, Form, Shown))
+            end}
+        }
+     || {Seconds, Shown} <- [
+            {0, ~"0s ago"},
+            {1, ~"1s ago"},
+            {59, ~"59s ago"},
+            {60, ~"1m ago"},
+            {3599, ~"59m ago"},
+            {3600, ~"1h ago"},
+            {86399, ~"23h ago"},
+            {86400, ~"1d ago"},
+            {172800, ~"2d ago"},
+            {-3600, ~"just now"}
+        ],
+        Form <- [~"tuple", ~"Z", ~"+02:00", ~"-05:00", ~"+00", ~"fraction", ~"no offset"]
+    ].
+
+%% The page is rendered in the second the time was taken in.
+same_second(Seconds, Form, Shown) ->
+    Now = erlang:system_time(second),
+    B = render(
+        shigoto_board_html:jobs_html(
+            [#{id => 7, inserted_at => a_time(Now - Seconds, Form)}], filters()
+        )
+    ),
+    case erlang:system_time(second) of
+        Now -> {Shown, has(B, <<">", Shown/binary, "<">>)};
+        _Later -> same_second(Seconds, Form, Shown)
+    end.
+
+a_time(At, ~"tuple") ->
+    calendar:system_time_to_universal_time(At, second);
+a_time(At, ~"+00") ->
+    with_end(At, ~"+00");
+a_time(At, ~"fraction") ->
+    with_end(At, ~".123456+00");
+a_time(At, ~"no offset") ->
+    with_end(At, ~"");
+a_time(At, Offset) ->
+    iolist_to_binary(
+        calendar:system_time_to_rfc3339(At, [{unit, second}, {offset, binary_to_list(Offset)}])
+    ).
+
+with_end(At, End) ->
+    <<Date:10/binary, _T, Time:8/binary, "Z">> = a_time(At, ~"Z"),
+    <<Date/binary, " ", Time/binary, End/binary>>.
+
 a_time_that_cannot_be_read_is_a_dash_test_() ->
     [
         {Name, fun() ->
@@ -441,6 +496,8 @@ a_time_that_cannot_be_read_is_a_dash_test_() ->
             {"a word", ~"soon"},
             {"a number", 42},
             {"half a time", ~"2026-07-04 10"},
+            {"a time and more", ~"2026-07-04 10:00:00Z and more"},
+            {"a long text", binary:copy(~"2026-07-04 10:00:00Z", 100000)},
             {"none", null}
         ]
     ].

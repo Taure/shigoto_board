@@ -79,6 +79,8 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -define(ERROR_BYTES, 2048).
 -define(LAST_ERROR_BYTES, 160).
 -define(CELL_BYTES, 120).
+-define(TIME_BYTES, 40).
+-define(EPOCH_SECONDS, 62167219200).
 
 -define(OPEN_STREAM, ~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})").
 -define(POST_ACTION,
@@ -706,7 +708,7 @@ state_option(Current, Value, Label) ->
 jobs_table(_P, [], _FilterQs, _Role) ->
     ~"<p class=\"empty\">No jobs match the current filters</p>";
 jobs_table(P, Jobs, FilterQs, Role) ->
-    Now = erlang:universaltime(),
+    Now = erlang:system_time(second),
     [
         ~"<table><thead><tr><th></th><th>ID</th><th>Worker</th><th>Queue</th><th>State</th>",
         ~"<th class=\"text-right\">Runs</th><th>Inserted</th>",
@@ -1056,52 +1058,39 @@ capitalise(<<First, Rest/binary>>) when First >= $a, First =< $z ->
 capitalise(Bin) ->
     Bin.
 
+-spec time_ago(term(), integer()) -> binary().
 time_ago(undefined, _Now) ->
     ~"-";
 time_ago(null, _Now) ->
     ~"-";
 time_ago(Timestamp, Now) ->
     try
-        Seconds =
-            calendar:datetime_to_gregorian_seconds(Now) -
-                calendar:datetime_to_gregorian_seconds(to_datetime(Timestamp)),
-        format_duration(Seconds)
+        format_duration(Now - system_seconds(Timestamp))
     catch
         _:_ -> ~"-"
     end.
 
-to_datetime({{_, _, _}, {_, _, _}} = DT) ->
-    DT;
-to_datetime(Bin) when is_binary(Bin) ->
-    case binary:split(Bin, [~"T", ~" "]) of
-        [DateBin, TimeBin] when is_binary(DateBin), is_binary(TimeBin) ->
-            [Y, Mo, D] = [binary_to_integer(Pt) || Pt <- binary:split(DateBin, ~"-", [global])],
-            [H, Mi | Rest] = binary:split(strip_tz(TimeBin), ~":", [global]),
-            {{Y, Mo, D}, {binary_to_integer(H), binary_to_integer(Mi), secs(Rest)}};
-        _ ->
-            error(badarg)
-    end;
-to_datetime(_) ->
-    error(badarg).
+%% A time arrives as a UTC tuple or as text. Text is read as RFC 3339, with
+%% the offset it names: `Z`, `+02:00`, the `+00` PostgreSQL prints, or none,
+%% which is UTC as a tuple is.
+-spec system_seconds(term()) -> integer().
+system_seconds({{_, _, _}, {_, _, _}} = DateTime) ->
+    calendar:datetime_to_gregorian_seconds(DateTime) - ?EPOCH_SECONDS;
+system_seconds(Text) when is_binary(Text), byte_size(Text) =< ?TIME_BYTES ->
+    Time = binary_to_list(Text),
+    first_read([Time, Time ++ ":00", Time ++ "Z"]).
 
--spec strip_tz(binary()) -> binary().
-strip_tz(Bin) ->
-    case binary:split(Bin, [~"+", ~"Z"]) of
-        [Head | _] -> Head;
-        _ -> Bin
+-spec first_read([string(), ...]) -> integer().
+first_read([Time | Rest]) ->
+    try
+        calendar:rfc3339_to_system_time(Time, [{unit, second}])
+    catch
+        error:_ when Rest =/= [] -> first_read(Rest)
     end.
 
--spec secs([binary()]) -> integer().
-secs([SBin | _]) ->
-    case binary:split(SBin, ~".") of
-        [Whole | _] -> binary_to_integer(Whole);
-        _ -> 0
-    end;
-secs(_) ->
-    0.
-
+-spec format_duration(integer()) -> binary().
 format_duration(S) when S < 0 -> ~"just now";
-format_duration(S) when S < 60 -> <<(integer_to_binary(S))/binary, " ago">>;
+format_duration(S) when S < 60 -> <<(integer_to_binary(S))/binary, "s ago">>;
 format_duration(S) when S < 3600 -> <<(integer_to_binary(S div 60))/binary, "m ago">>;
 format_duration(S) when S < 86400 -> <<(integer_to_binary(S div 3600))/binary, "h ago">>;
 format_duration(S) -> <<(integer_to_binary(S div 86400))/binary, "d ago">>.
