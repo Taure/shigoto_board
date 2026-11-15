@@ -195,6 +195,68 @@ the_last_page_has_no_next_test() ->
     ?assert(has(Last, ~"/jobs?page=399\">Previous</a>")),
     ?assertNot(has(Last, ~"page=401")).
 
+a_long_name_is_shortened_test_() ->
+    Long = <<(binary:copy(~"w", 119))/binary, "\x{00E5}"/utf8, (binary:copy(~"x", 5000))/binary>>,
+    Shown = <<(binary:copy(~"w", 119))/binary, "\x{2026}"/utf8>>,
+    Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
+    Job = #{
+        id => 7,
+        worker => Long,
+        queue => Long,
+        state => Long,
+        inserted_at => Long,
+        errors => [#{~"attempt" => Long, ~"error" => ~"e"}]
+    },
+    Pages = [
+        {"overview",
+            fun() ->
+                shigoto_board_html:overview_html(
+                    #{}, [#{queue => Long}], [#{worker => Long, total => Long}], 0
+                )
+            end,
+            3},
+        {"queues", fun() -> shigoto_board_html:queues_html([#{queue => Long}], viewer) end, 1},
+        {"workers", fun() -> shigoto_board_html:workers_html([#{worker => Long}]) end, 1},
+        {"jobs", fun() -> shigoto_board_html:jobs_html([Job], Filters, viewer) end, 5},
+        {"batches",
+            fun() ->
+                shigoto_board_html:batches_html([#{id => 1, callback_worker => Long, state => Long}])
+            end,
+            2},
+        {"cron", fun() -> shigoto_board_html:cron_html([{Long, Long, Long, #{}}]) end, 3},
+        {"failures",
+            fun() ->
+                shigoto_board_html:failures_html([Job#{heartbeat_at => Long}])
+            end,
+            3},
+        {"dead-letter",
+            fun() -> shigoto_board_html:dlq_html([Job#{discarded_at => Long}], viewer) end, 3}
+    ],
+    [
+        {Name, fun() ->
+            B = render(Render()),
+            ?assertEqual(Times, length(binary:matches(B, Shown))),
+            ?assertNot(has(B, ~"xxx")),
+            ?assertNot(has(B, <<"w\x{00E5}"/utf8>>))
+        end}
+     || {Name, Render, Times} <- Pages
+    ] ++
+        [
+            {"a filter keeps its whole value", fun() ->
+                Kept = binary:copy(~"q", 255),
+                B = render(
+                    shigoto_board_html:jobs_html([], Filters#{filter_queue := Kept}, viewer)
+                ),
+                ?assert(has(B, <<"value=\"", Kept/binary, "\"">>))
+            end},
+            {"a queue is still acted on by its whole name", fun() ->
+                Name = binary:copy(~"q", 300),
+                B = render(shigoto_board_html:queues_html([#{queue => Name}], operator)),
+                ?assert(has(B, <<"/queues/", Name/binary, "/pause\"">>)),
+                ?assert(has(B, <<"<td>", (binary:copy(~"q", 120))/binary, "\x{2026}"/utf8>>))
+            end}
+        ].
+
 the_buttons_are_the_ones_shigoto_acts_on_test_() ->
     Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
     [

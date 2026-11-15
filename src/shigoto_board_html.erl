@@ -26,6 +26,9 @@ errors, meta), so three rules hold for everything rendered here:
   either one ends a line.
 - A job's `args`, `meta`, tags and error text pass through
   `shigoto_board_redact:job/1` before they are written out.
+- A name, state, count or time in a table cell is written out up to 120 bytes
+  and then ends in an ellipsis: worker, queue, cron and callback names are row
+  text, not known module names.
 - What is written out of one job is bounded: 2048 bytes of any one string in
   `args` or `meta`, of any one error and of the tags together, 32768 bytes of
   `args` and of `meta` as a whole. What was cut is marked ` ... [N bytes, cut]`, `N` being the size
@@ -74,6 +77,7 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -define(DOCUMENT_BYTES, 32768).
 -define(ERROR_BYTES, 2048).
 -define(LAST_ERROR_BYTES, 160).
+-define(CELL_BYTES, 120).
 
 -define(OPEN_STREAM, ~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})").
 -define(POST_ACTION,
@@ -329,7 +333,7 @@ queue_row(P, Q, Role) ->
     IsPaused = maps:get(is_paused, Q, false),
     row(
         [
-            {~"", [esc(QName), unknown_state_badge(Q)]},
+            {~"", [text(QName), unknown_state_badge(Q)]},
             {~"", status_badge(IsPaused)},
             {~"text-right", text(maps:get(available, Q, 0))},
             {~"text-right", text(maps:get(executing, Q, 0))},
@@ -445,7 +449,7 @@ batch_row(B) ->
         end,
     row([
         {~"mono", text(maps:get(id, B, 0))},
-        {~"mono", esc(fmt_callback(maps:get(callback_worker, B, null)))},
+        {~"mono", text(fmt_callback(maps:get(callback_worker, B, null)))},
         {~"", [~"<span class=\"badge\">", text(maps:get(state, B, ~"active")), ~"</span>"]},
         {~"", progress_bar(Pct)},
         {~"text-right", text(Completed)},
@@ -668,7 +672,7 @@ filter_bar(P, Filters) ->
             ~"Queue",
             [
                 ~"<input class=\"filter-input\" type=\"text\" name=\"queue\" placeholder=\"e.g. default\" value=\"",
-                text(FQ),
+                esc(fmt(FQ)),
                 ~"\">"
             ]
         ),
@@ -676,7 +680,7 @@ filter_bar(P, Filters) ->
             ~"Worker",
             [
                 ~"<input class=\"filter-input\" type=\"text\" name=\"worker\" placeholder=\"e.g. my_worker\" value=\"",
-                text(FW),
+                esc(fmt(FW)),
                 ~"\">"
             ]
         ),
@@ -730,7 +734,7 @@ job_rows(P, Job0, Now, FilterQs, Role) ->
         td(~"mono", IdBin),
         td(~"mono", text(maps:get(worker, Job, ~"unknown"))),
         td(~"", text(maps:get(queue, Job, ~"default"))),
-        td(~"", [~"<span class=\"badge ", state_badge(JobState), ~"\">", esc(JobState), ~"</span>"]),
+        td(~"", [~"<span class=\"badge ", state_badge(JobState), ~"\">", text(JobState), ~"</span>"]),
         td(~"text-right", [
             text(maps:get(attempt, Job, 0)),
             ~"/",
@@ -836,7 +840,7 @@ error_entry(ErrMap) when is_map(ErrMap) ->
             Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),
             [
                 ~"<div class=\"error-entry\"><span class=\"error-attempt\">Attempt ",
-                esc(Attempt),
+                text(Attempt),
                 ~"</span><pre class=\"detail-pre error-msg\">",
                 esc(Msg),
                 ~"</pre></div>"
@@ -1002,12 +1006,13 @@ post_button(Cls, Label, Url) ->
 %% formatting
 %% ---------------------------------------------------------------------------
 
+%% A value in a table cell or next to a label.
 -spec text(term()) -> binary().
 text(Value) ->
-    esc(fmt(Value)).
+    esc(shigoto_board_text:shortened(fmt(Value), ?CELL_BYTES)).
 
 timestamp(Value) ->
-    esc(fmt_timestamp(Value)).
+    text(fmt_timestamp(Value)).
 
 -spec count(term()) -> integer().
 count(N) when is_integer(N) -> N;
