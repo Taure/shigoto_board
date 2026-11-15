@@ -41,6 +41,9 @@ set your own list when it hides too much.
 Whoever decided what is shown, a string in `args` or `meta` is cut to 2048
 bytes, a key or a tag to 256, and marked ` ... [N bytes, cut]`;
 `m:shigoto_board_html` cuts error text the same way where it writes it.
+Of a job's tags the first 256 are kept and the job says how many more there
+are under `more_tags`, so a job costs what its shown tags cost, however many
+it has.
 Masking reads a value once from start to end, so its cost follows the size of
 the value.
 """.
@@ -54,6 +57,7 @@ the value.
 -define(SCHEMES, [~"bearer", ~"basic"]).
 -define(VALUE_BYTES, 2048).
 -define(KEY_BYTES, 256).
+-define(MAX_TAGS, 256).
 -define(QUOTE_RUN, 8).
 -define(SPACE_RUN, 32).
 
@@ -83,7 +87,7 @@ redacted(Job) ->
     case shigoto_board:redact() of
         {callback, {Module, Function}} ->
             try Module:Function(Job) of
-                Shown when is_map(Shown) -> Shown;
+                Shown when is_map(Shown) -> few_tags(Shown);
                 _ -> hidden(Job, ?REDACTED)
             catch
                 _:_ -> hidden(Job, ?REDACTED)
@@ -93,9 +97,32 @@ redacted(Job) ->
         {keys, Keys} ->
             case encryption_enabled() of
                 true -> hidden(Job, ?ENCRYPTED);
-                false -> masked(Job, Keys)
+                false -> masked(few_tags(Job), Keys)
             end
     end.
+
+%% Only the first `?MAX_TAGS` tags are read from here on. `more_tags` is the
+%% board's own key: whatever a row or a hook put there is dropped.
+-spec few_tags(map()) -> map().
+few_tags(Job0) ->
+    Job = maps:remove(more_tags, Job0),
+    case tag_list(maps:get(tags, Job, [])) of
+        Tags when is_list(Tags), length(Tags) > ?MAX_TAGS ->
+            Job#{tags => lists:sublist(Tags, ?MAX_TAGS), more_tags => length(Tags) - ?MAX_TAGS};
+        _ ->
+            Job
+    end.
+
+%% Tags arrive as a list or as the JSON text of one.
+-spec tag_list(term()) -> term().
+tag_list(Tags) when is_binary(Tags) ->
+    try
+        json:decode(Tags)
+    catch
+        _:_ -> Tags
+    end;
+tag_list(Tags) ->
+    Tags.
 
 %% A frame is ciphertext whoever decided what is shown, at any depth of `args`
 %% and `meta`, as JSON text or decoded.
@@ -177,7 +204,8 @@ encryption_enabled() ->
     end.
 
 -spec hidden(map(), binary()) -> map().
-hidden(Job, Label) ->
+hidden(Job0, Label) ->
+    Job = maps:remove(more_tags, Job0),
     Errors = [
         (put_back(Error))#{~"attempt" => attempt(Error), ~"error" => ?REDACTED}
      || Error <- errors(Job)

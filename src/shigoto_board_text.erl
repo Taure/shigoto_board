@@ -1,9 +1,9 @@
 -module(shigoto_board_text).
 -moduledoc """
-Bounds on how much of one value the board renders.
+Bounds on how much of one value the board renders, and joining text.
 """.
 
--export([cut/2, shortened/2]).
+-export([cut/2, shortened/2, joined/2]).
 
 -doc """
 `Text` when it is at most `Max` bytes, otherwise its first `Max` bytes followed
@@ -26,6 +26,13 @@ shortened(Text, Max) when byte_size(Text) =< Max ->
     Text;
 shortened(Text, Max) ->
     <<(whole_characters(binary:part(Text, 0, Max)))/binary, (~"\x{2026}")/binary>>.
+
+-doc "`Parts` with `Separator` between them. The work follows the size of the result.".
+-spec joined(binary(), [binary()]) -> binary().
+joined(_Separator, []) ->
+    ~"";
+joined(Separator, [First | Rest]) ->
+    iolist_to_binary([First | [[Separator, Part] || Part <- Rest]]).
 
 -spec whole_characters(binary()) -> binary().
 whole_characters(Part) ->

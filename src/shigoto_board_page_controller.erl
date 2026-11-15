@@ -288,12 +288,7 @@ filters_to_qs(Filters) ->
             qs_pair(~"queue", bin_field(filter_queue, Filters)) ++
             qs_pair(~"worker", bin_field(filter_worker, Filters)) ++
             [<<"page=", (integer_to_binary(page_of(Filters)))/binary>>],
-    <<"?", (join_bin(~"&", Pairs))/binary>>.
-
--spec join_bin(binary(), [binary()]) -> binary().
-join_bin(_Sep, []) -> ~"";
-join_bin(_Sep, [H]) -> H;
-join_bin(Sep, [H | T]) -> <<H/binary, Sep/binary, (join_bin(Sep, T))/binary>>.
+    <<"?", (shigoto_board_text:joined(~"&", Pairs))/binary>>.
 
 -spec qs_pair(binary(), binary()) -> [binary()].
 qs_pair(_Key, ~"") ->

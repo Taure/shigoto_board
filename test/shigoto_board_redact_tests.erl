@@ -503,6 +503,79 @@ json(Term) ->
     iolist_to_binary(json:encode(Term)).
 
 %% ---------------------------------------------------------------------------
+%% tags
+%% ---------------------------------------------------------------------------
+
+many_tags_test_() ->
+    {setup, fun() -> application:set_env(shigoto_board, prefix, ~"/shigoto") end, fun cleanup/1, [
+        {timeout, 120, fun a_job_with_very_many_tags_costs_what_the_shown_ones_cost/0},
+        fun at_most_256_tags_are_shown/0,
+        fun the_bound_on_tags_holds_whoever_decided_what_is_shown/0
+    ]}.
+
+a_job_with_very_many_tags_costs_what_the_shown_ones_cost() ->
+    Job = fun(Tags) ->
+        #{
+            id => 1,
+            state => ~"available",
+            tags => [<<"t", (integer_to_binary(N))/binary>> || N <- lists:seq(1, Tags)]
+        }
+    end,
+    {Few, Small} = rendered(Job(256)),
+    {Many, Large} = rendered(Job(200000)),
+    ?assert(Many < 4 * Few + 1_000_000, #{few => Few, many => Many}),
+    ?assert(byte_size(Large) < byte_size(Small) + 100, {byte_size(Small), byte_size(Large)}),
+    ?assertNotEqual(nomatch, binary:match(Large, ~"t255, t256 and 199744 more</span>")),
+    ?assertEqual(nomatch, binary:match(Large, ~"t257")),
+    ?assertEqual(nomatch, binary:match(Small, ~" more</span>")).
+
+rendered(Job) ->
+    Parent = self(),
+    {Worker, Monitor} = spawn_monitor(fun() ->
+        {reductions, Before} = process_info(self(), reductions),
+        Html = iolist_to_binary(shigoto_board_html:jobs_html([Job], #{page => 1})),
+        {reductions, After} = process_info(self(), reductions),
+        Parent ! {rendered, self(), After - Before, Html}
+    end),
+    receive
+        {rendered, Worker, Used, Html} ->
+            erlang:demonitor(Monitor, [flush]),
+            {Used, Html};
+        {'DOWN', Monitor, process, Worker, Reason} ->
+            error({render_failed, Reason})
+    after 100000 -> error(render_did_not_finish)
+    end.
+
+at_most_256_tags_are_shown() ->
+    Tags = [integer_to_binary(N) || N <- lists:seq(1, 300)],
+    Shown = lists:sublist(Tags, 256),
+    ?assertMatch(#{tags := Shown, more_tags := 44}, ?M:job(#{tags => Tags})),
+    ?assertMatch(#{tags := Shown, more_tags := 44}, ?M:job(#{tags => json(Tags)})),
+    Exactly = ?M:job(#{tags => Shown}),
+    ?assertEqual(Shown, maps:get(tags, Exactly)),
+    ?assertNot(is_map_key(more_tags, Exactly)),
+    ?assertNot(is_map_key(more_tags, ?M:job(#{tags => [~"a"], more_tags => 7}))),
+    ?assertNot(is_map_key(more_tags, ?M:job(#{more_tags => 7}))).
+
+the_bound_on_tags_holds_whoever_decided_what_is_shown() ->
+    Tags = [integer_to_binary(N) || N <- lists:seq(1, 300)],
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            ?assertMatch(
+                {Setting, #{tags := [~"1" | _], more_tags := 44}},
+                {Setting, ?M:job(#{tags => Tags})}
+            ),
+            ?assertEqual({Setting, 256}, {Setting, length(maps:get(tags, ?M:job(#{tags => Tags})))})
+        end
+     || Setting <- [[], [~"password"], {shigoto_board_test_redact, as_is}]
+    ],
+    application:set_env(shigoto_board, redact, all),
+    Hidden = ?M:job(#{tags => Tags, more_tags => 7}),
+    ?assertEqual([~"[redacted]"], maps:get(tags, Hidden)),
+    ?assertNot(is_map_key(more_tags, Hidden)).
+
+%% ---------------------------------------------------------------------------
 %% cost
 %% ---------------------------------------------------------------------------
 

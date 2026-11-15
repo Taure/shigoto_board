@@ -32,7 +32,8 @@ errors, meta), so three rules hold for everything rendered here:
 - What is written out of one job is bounded: 2048 bytes of any one string in
   `args` or `meta`, of any one error and of the tags together, 32768 bytes of
   `args` and of `meta` as a whole. What was cut is marked ` ... [N bytes, cut]`, `N` being the size
-  before the cut.
+  before the cut. At most 256 tags of a job are read, and the rest are counted
+  (`and N more`).
 - No dynamic value is ever part of a Datastar expression. Datastar evaluates
   `data-on:*`, `data-init` and `data-show` values as JavaScript after the HTML
   parser has undone the escaping, so escaping cannot protect them. Expressions
@@ -798,10 +799,10 @@ detail_row(Sig, Job, Columns) ->
         ]),
         detail_section(~"Meta", [
             detail_kv(~"Progress", [text(maps:get(progress, Job, 0)), ~"%"]),
-            detail_kv(
-                ~"Tags",
-                esc(shigoto_board_text:cut(fmt_tags(maps:get(tags, Job, [])), ?ERROR_BYTES))
-            ),
+            detail_kv(~"Tags", [
+                esc(shigoto_board_text:cut(fmt_tags(maps:get(tags, Job, [])), ?ERROR_BYTES)),
+                more_tags(maps:get(more_tags, Job, 0))
+            ]),
             ~"<pre class=\"detail-pre\">",
             esc(Meta),
             ~"</pre>"
@@ -1039,11 +1040,6 @@ fmt(V) when is_binary(V) -> V;
 fmt(V) when is_atom(V) -> atom_to_binary(V);
 fmt(V) -> iolist_to_binary(io_lib:format(~"~p", [V])).
 
--spec join_bin(binary(), [binary()]) -> binary().
-join_bin(_Sep, []) -> ~"";
-join_bin(_Sep, [H]) -> H;
-join_bin(Sep, [H | T]) -> <<H/binary, Sep/binary, (join_bin(Sep, T))/binary>>.
-
 fmt_callback(null) -> ~"-";
 fmt_callback(V) when is_binary(V) -> V;
 fmt_callback(V) when is_atom(V) -> atom_to_binary(V);
@@ -1144,7 +1140,7 @@ fmt_json(_) ->
 fmt_tags([]) ->
     ~"none";
 fmt_tags(Tags) when is_list(Tags) ->
-    join_bin(~", ", [fmt(T) || T <- Tags]);
+    shigoto_board_text:joined(~", ", [fmt(T) || T <- Tags]);
 fmt_tags(V) when is_binary(V) ->
     try
         case json:decode(V) of
@@ -1156,6 +1152,13 @@ fmt_tags(V) when is_binary(V) ->
     end;
 fmt_tags(_) ->
     ~"none".
+
+%% `shigoto_board_redact:job/1` keeps the first tags of a job and counts the
+%% rest.
+more_tags(More) when is_integer(More), More > 0 ->
+    [~" and ", integer_to_binary(More), ~" more"];
+more_tags(_None) ->
+    ~"".
 
 format_errors(Errors) when is_binary(Errors) ->
     try
