@@ -190,7 +190,7 @@ cron_empty_test() ->
 failures_render_test() ->
     B = render(shigoto_board_html:failures_html(stale())),
     ?assert(has(B, ~"Stale Jobs")),
-    ?assert(has(B, ~"2026-07-04 09:00:00")).
+    ?assert(lists:member(~"2026-07-04 09:00:00 UTC", texts(B, ~"td"))).
 
 dlq_render_rows_and_redrive_test() ->
     B = render(shigoto_board_html:dlq_html(discarded())),
@@ -199,7 +199,7 @@ dlq_render_rows_and_redrive_test() ->
     ?assert(has(B, ~"/dlq/redrive-all")),
     ?assert(has(B, ~"data-on:click")),
     ?assert(has(B, ~"kaboom")),
-    ?assert(has(B, ~"2026-07-04 08:00:00")).
+    ?assert(lists:member(~"2026-07-04 08:00:00 UTC", texts(B, ~"td"))).
 
 the_last_page_has_no_next_test() ->
     Jobs = [#{id => Id, state => ~"available"} || Id <- lists:seq(1, 25)],

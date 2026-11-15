@@ -1111,7 +1111,7 @@ fmt_timestamp(null) ->
     ~"-";
 fmt_timestamp({{Y, Mo, D}, {H, Mi, S}}) ->
     iolist_to_binary(
-        io_lib:format(~"~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [Y, Mo, D, H, Mi, S])
+        io_lib:format(~"~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B UTC", [Y, Mo, D, H, Mi, S])
     );
 fmt_timestamp(V) when is_binary(V) ->
     V;
