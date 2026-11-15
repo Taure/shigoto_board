@@ -25,6 +25,7 @@ action_test_() ->
         fun a_control_character_in_a_queue_name_is_refused/0,
         fun a_control_character_in_the_query_string_is_refused/0,
         fun a_page_beyond_the_last_is_refused/0,
+        fun a_query_string_that_does_not_parse_is_refused/0,
         fun fanout_queue_is_accepted/0,
         fun job_id_must_be_a_positive_integer/0,
         fun unverified_request_never_reaches_shigoto/0,
@@ -339,6 +340,17 @@ a_control_character_in_the_query_string_is_refused() ->
         Action <- [retry, cancel]
     ],
     ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+a_query_string_that_does_not_parse_is_refused() ->
+    [
+        ?assertEqual(
+            {Action, Qs, {status, 400}}, {Action, Qs, ?M:Action(req(#{~"id" => ~"42"}, Qs))}
+        )
+     || Qs <- [~"queue=%ZZ", ~"confirm=%", ~"%4=1"],
+        Action <- [retry, cancel, redrive_all]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    ?assertEqual(0, meck:num_calls(shigoto_dashboard, '_', '_')).
 
 a_page_beyond_the_last_is_refused() ->
     [

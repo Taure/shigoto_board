@@ -336,6 +336,8 @@ last_page(Server) ->
      || Path <- [~"sse/jobs", ~"jobs"],
         {Qs, Status} <- [
             {~"page=401", 400},
+            {~"queue=%ZZ", 400},
+            {~"worker=%", 400},
             {~"state=available&page=100000", 400},
             {~"page=9999999999999999999999", 400}
         ]

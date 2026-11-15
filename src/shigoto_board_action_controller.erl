@@ -27,8 +27,9 @@ Nothing from the request is trusted. A request the host's auth hook marked
 read-only is answered 403 (`shigoto_board_auth:role/1`). Every action then passes
 `shigoto_board_csrf:verify/1` (403 otherwise); then a queue name must be one of
 the queues Shigoto is configured to run (404), a job id must be a positive
-integer and no name or value of the query string may hold a control character
-(400), or the request is answered without touching Shigoto.
+integer, the query string must parse and none of its names or values may hold
+a control character (400), or the request is answered without touching
+Shigoto.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -52,16 +53,21 @@ redrive(Req) ->
 
 redrive_all(Req) ->
     verified(Req, fun() ->
-        Notice =
-            case shigoto_board_confirm:check(Req, cowboy_req:parse_qs(Req)) of
-                none ->
-                    redrive_question(Req);
-                {confirmed, Scope} ->
-                    redrive_discarded(Scope);
-                refused ->
-                    ~"Nothing was redriven: that confirmation is no longer valid. Ask again."
-            end,
-        oneshot(Notice, shigoto_board_page_controller:page_inner(dlq, undefined))
+        case shigoto_board_page_controller:request_qs(Req) of
+            {ok, Qs} ->
+                Notice =
+                    case shigoto_board_confirm:check(Req, Qs) of
+                        none ->
+                            redrive_question(Req);
+                        {confirmed, Scope} ->
+                            redrive_discarded(Scope);
+                        refused ->
+                            ~"Nothing was redriven: that confirmation is no longer valid. Ask again."
+                    end,
+                oneshot(Notice, shigoto_board_page_controller:page_inner(dlq, undefined));
+            error ->
+                {status, 400}
+        end
     end).
 
 %% ---------------------------------------------------------------------------
@@ -234,7 +240,7 @@ queue_action(Req, Verb, Fun) ->
     end.
 
 job_action(Req, Verb, Fun) ->
-    case {job_id(Req), shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req))} of
+    case {job_id(Req), shigoto_board_page_controller:filters_from_request(Req)} of
         {{ok, Id}, {ok, Filters}} ->
             Notice = notice(
                 [Verb, ~" job ", integer_to_binary(Id)],

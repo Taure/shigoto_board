@@ -52,6 +52,22 @@ filters_from_qs_refuses_control_characters_test() ->
     ?assertEqual({error, control_character}, ?M:filters_from_qs([{~"na\nme", true}])),
     ?assertMatch({ok, _}, ?M:filters_from_qs([{~"queue", ~"a b~\x{20AC}"}, {~"flag", true}])).
 
+a_query_string_that_does_not_parse_is_refused_test() ->
+    [
+        begin
+            ?assertEqual({Qs, error}, {Qs, ?M:request_qs(#{qs => Qs})}),
+            ?assertEqual(
+                {Qs, {error, malformed_query_string}}, {Qs, ?M:filters_from_request(#{qs => Qs})}
+            ),
+            ?assertEqual({Qs, {status, 400}}, {Qs, ?M:jobs(#{qs => Qs})})
+        end
+     || Qs <- [~"queue=%ZZ", ~"queue=%", ~"%4=1", ~"state=available&worker=%G0", ~"page=%2"]
+    ],
+    ?assertEqual(
+        {ok, [{~"queue", ~"a b"}, {~"x", true}]}, ?M:request_qs(#{qs => ~"queue=a%20b&x"})
+    ),
+    ?assertEqual({ok, []}, ?M:request_qs(#{qs => ~""})).
+
 a_refused_query_string_renders_nothing_test() ->
     ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"queue=a%0Db"})),
     ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"page=1&x=%00"})).

@@ -101,7 +101,7 @@ finish(Req) ->
     exit(normal).
 
 filters(jobs, Req) ->
-    shigoto_board_page_controller:filters_from_qs(cowboy_req:parse_qs(Req));
+    shigoto_board_page_controller:filters_from_request(Req);
 filters(_Page, _Req) ->
     {ok, undefined}.
 

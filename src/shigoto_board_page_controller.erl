@@ -25,6 +25,8 @@ A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
     page_inner/3,
     page_atom/1,
     filters_from_qs/1,
+    filters_from_request/1,
+    request_qs/1,
     has_control_character/1
 ]).
 
@@ -61,7 +63,7 @@ cron(Req) ->
     full(Req, ~"cron", none, inner_for(Req, cron, undefined)).
 
 jobs(Req) ->
-    case filters_from_qs(cowboy_req:parse_qs(Req)) of
+    case filters_from_request(Req) of
         {ok, Filters} ->
             full(Req, ~"jobs", jobs_stream_path(Filters), inner_for(Req, jobs, Filters));
         {error, _Refused} ->
@@ -162,6 +164,27 @@ filters_from_qs(Qs) ->
             {error, page_out_of_range};
         _ ->
             {error, control_character}
+    end.
+
+-doc "`filters_from_qs/1` of the query string of `Req`.".
+-spec filters_from_request(map()) ->
+    {ok, map()} | {error, control_character | page_out_of_range | malformed_query_string}.
+filters_from_request(Req) ->
+    case request_qs(Req) of
+        {ok, Qs} -> filters_from_qs(Qs);
+        error -> {error, malformed_query_string}
+    end.
+
+-doc """
+The parsed query string of `Req`, or `error` when it cannot be parsed, as with
+a `%` that is not followed by two hex digits.
+""".
+-spec request_qs(map()) -> {ok, [{binary(), binary() | true}]} | error.
+request_qs(Req) ->
+    try cowboy_req:parse_qs(Req) of
+        Qs -> {ok, Qs}
+    catch
+        exit:{request_error, qs, _Reason} -> error
     end.
 
 -doc "Whether `Value` holds a byte below 0x20, or 0x7F.".
