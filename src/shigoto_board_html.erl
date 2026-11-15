@@ -215,7 +215,7 @@ overview_html(Counts, Queues, Workers, StaleCount) ->
 
 overview_queue_row(Q) ->
     row([
-        {~"", text(maps:get(queue, Q, ~""))},
+        {~"", [text(maps:get(queue, Q, ~"")), unknown_state_badge(Q)]},
         {~"text-right", text(maps:get(available, Q, 0))},
         {~"text-right", text(maps:get(executing, Q, 0))},
         {~"text-right", text(maps:get(retryable, Q, 0))}
@@ -252,13 +252,24 @@ queue_row(P, Q) ->
     QName = fmt(maps:get(queue, Q, ~"")),
     IsPaused = maps:get(is_paused, Q, false),
     row([
-        {~"", esc(QName)},
+        {~"", [esc(QName), unknown_state_badge(Q)]},
         {~"", status_badge(IsPaused)},
         {~"text-right", text(maps:get(available, Q, 0))},
         {~"text-right", text(maps:get(executing, Q, 0))},
         {~"text-right", text(maps:get(retryable, Q, 0))},
         {~"", queue_actions(P, QName)}
     ]).
+
+%% Shigoto counts rows whose state is none of its own under `other`. No queue
+%% claims such a row, and the state filter cannot select it.
+unknown_state_badge(#{other := N}) when is_integer(N), N > 0 ->
+    [
+        ~" <span class=\"badge badge-yellow\">",
+        integer_to_binary(N),
+        ~" in an unknown state</span>"
+    ];
+unknown_state_badge(_Queue) ->
+    ~"".
 
 status_badge(true) -> ~"<span class=\"badge badge-yellow\">paused</span>";
 status_badge(_) -> ~"<span class=\"badge badge-green\">active</span>".

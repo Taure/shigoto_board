@@ -143,7 +143,7 @@ counts(X) ->
     }.
 
 queue(X) ->
-    #{queue => X, available => X, executing => X, retryable => X, is_paused => X}.
+    #{queue => X, available => X, executing => X, retryable => X, other => X, is_paused => X}.
 
 worker(X) ->
     #{

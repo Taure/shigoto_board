@@ -194,7 +194,9 @@ expressions at runtime; inline scripts stay blocked. The stylesheet and
 ## Pages
 
 - **Overview** - Global job counts, queue health, stale jobs
-- **Queues** - Per-queue stats with pause/resume controls
+- **Queues** - Per-queue stats with pause/resume controls. A queue with rows
+  whose state is none of Shigoto's shows how many, as `N in an unknown state`:
+  something other than Shigoto wrote them and no queue will claim them.
 - **Workers** - Per-worker statistics
 - **Jobs** - Searchable job list with filter, pagination, expandable detail, retry/cancel.
   The error history tells a failed attempt from a job Shigoto put back because

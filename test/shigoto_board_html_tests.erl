@@ -113,6 +113,16 @@ queues_render_action_buttons_test() ->
     ?assert(has(B, ~"/queues/default/resume")),
     ?assert(has(B, ~"data-on:click")).
 
+jobs_in_an_unknown_state_are_counted_per_queue_test() ->
+    Badge = ~"<span class=\"badge badge-yellow\">3 in an unknown state</span>",
+    Odd = [#{queue => ~"default", available => 1, other => 3}],
+    ?assert(has(render(shigoto_board_html:queues_html(Odd)), Badge)),
+    ?assert(has(render(shigoto_board_html:overview_html(counts(), Odd, workers(), 0)), Badge)),
+    [
+        ?assertNot(has(render(shigoto_board_html:queues_html([Queue])), ~"unknown state"))
+     || Queue <- queues() ++ [#{queue => ~"q", other => Other} || Other <- [0, -1, ~"3", null]]
+    ].
+
 workers_empty_state_test() ->
     B = render(shigoto_board_html:workers_html([])),
     ?assert(has(B, ~"No worker data available")).
