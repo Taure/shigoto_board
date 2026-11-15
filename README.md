@@ -293,3 +293,14 @@ URL. Mutations (pause/resume, retry, cancel, redrive) post back and return a
 one-shot Datastar patch.
 
 Nova must be v0.17.0 or later; the board pins v0.18.3.
+
+Nova v0.18.3 asks for cowboy 2.18.0. The board names cowboy 2.21.0 and cowlib
+2.22.0 itself, the first pair without known advisories, and its lock has ranch
+2.4.0. A host's own top-level deps decide what it runs, so a host that also
+depends on Nova directly should name them too:
+
+```erlang
+{deps, [{cowboy, "2.21.0"}, {cowlib, "2.22.0"}, shigoto_board]}.
+```
+
+and check with `rebar3 tree` that it gets cowboy 2.21.0 or later.
