@@ -58,7 +58,7 @@ can be changed while the node runs.
     auth_not_configured
     | {auth_none_in_production, Environment :: term()}
     | {invalid_auth, term()}
-    | {auth_callback_not_exported, {module(), atom(), 1}}.
+    | {auth_callback_not_exported, {module(), atom(), [1 | 2, ...]}}.
 
 -type option_error() :: {invalid_option, Option :: atom(), Expected :: binary()}.
 
@@ -259,7 +259,7 @@ auth() ->
                         erlang:function_exported(Module, Function, 1))
             of
                 true -> {ok, {Module, Function}};
-                false -> {error, {auth_callback_not_exported, {Module, Function, 1}}}
+                false -> {error, {auth_callback_not_exported, {Module, Function, [1, 2]}}}
             end;
         {ok, Other} ->
             {error, {invalid_auth, Other}};

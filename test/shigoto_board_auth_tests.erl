@@ -72,7 +72,7 @@ unexported_callback_refuses_to_mount() ->
             application:set_env(shigoto_board, auth, {Module, Function}),
             ?assertError(
                 {shigoto_board_refusing_to_mount,
-                    {auth_callback_not_exported, {Module, Function, 1}}},
+                    {auth_callback_not_exported, {Module, Function, [1, 2]}}},
                 shigoto_board_router:routes(dev)
             )
         end
