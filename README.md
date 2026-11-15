@@ -58,6 +58,45 @@ Data shown on the board comes from the job table. Worker and queue names, args,
 tags and error text are treated as untrusted: all output is escaped and nothing
 from a job is ever part of a script expression.
 
+### Before you expose it
+
+A checklist for the host. Each point is explained in the section it names.
+
+1. **`auth` is a callback that checks who is asking.** `{auth, none}` is only
+   for a board that something in front of it already authenticates for every
+   request: a listener bound to a private interface, or a reverse proxy that
+   authenticates. A network that is merely internal is not that. See
+   [Authentication](#authentication-required).
+2. **People who may look are told from people who may act.** Answer
+   `{true, #{shigoto_board_read_only => true}}` for a viewer, or give the hook
+   two arguments and decide per attempt. A hook with one argument that wants
+   to decide for itself goes by the method: every action is a `POST`, every
+   page, stream and asset a `GET`, so anything that is not a `GET` is an
+   action. Do not go by the path: the prefix is a setting and a path can be
+   written in more than one way. See [Viewing and acting](#viewing-and-acting).
+3. **The board is served over HTTPS.** The pages hold job data, a basic-auth
+   hook sends its credentials with every request, the CSRF cookie is `Secure`
+   only over HTTPS, and browsers leave out `Sec-Fetch-Site` over plain HTTP.
+   See [Actions and CSRF](#actions-and-csrf).
+4. **The release has cowboy 2.21.0 and cowlib 2.22.0 or later.** Check with
+   `rebar3 tree`; a host's own deps decide. See [How it works](#how-it-works).
+5. **Job data is not shown to people who should not see it.** With a Shigoto
+   encryption key set the board shows no args, meta, tags or error text.
+   Without one, set `redact` to `all`, to your own key list or to a hook when
+   args hold credentials or personal data: the default list is a safety net.
+   See [Redaction](#redaction).
+6. **There is no `secure` on the `nova_apps` entry**, least of all
+   `secure => false`, which turns the hook off.
+7. **Host plugins expect requests that are not authenticated yet.** A
+   `pre_request` plugin of the host runs before the board's hook, also for the
+   board's paths.
+8. **Behind a reverse proxy** the hook names the client
+   (`shigoto_board_client`) or `max_streams_per_client` is raised, and
+   `trusted_origins` lists the public origin if the proxy rewrites `Host` and
+   the board is reached over plain HTTP. See [Live streams](#live-streams).
+9. **With several nodes behind one address** `confirm_secret` is set, the same
+   on each.
+
 ### Authentication (required)
 
 The board can pause queues and retry, cancel or redrive jobs, so it does not
