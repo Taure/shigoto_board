@@ -123,6 +123,9 @@ Dependencies
 - Nova is pinned to v0.18.3 (v0.17.0 or later is needed). The board asks for
   cowboy `~> 2.21` and cowlib `~> 2.22` itself; a host that also depends on
   Nova should name them too and check `rebar3 tree`. (How it works)
+- The Datastar SDK is pinned to v0.1.0, its first release. A host that also
+  depends on `datastar` gets that version, whose builders raise on an option
+  or argument they do not take.
 - The board needs Shigoto A.B.C or later.
 
 Logs
