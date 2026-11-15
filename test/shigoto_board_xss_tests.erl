@@ -185,7 +185,11 @@ job(X, State) ->
         discarded_at => X,
         heartbeat_at => X,
         args => json(#{~"note" => printable(X)}),
-        meta => json(#{printable(X) => printable(X)}),
+        meta => json(#{
+            printable(X) => printable(X),
+            ~"_shigoto_deps" => [printable(X)],
+            ~"_shigoto_carrier" => #{printable(X) => printable(X)}
+        }),
         tags => [X, X],
         errors => [
             #{~"attempt" => X, ~"error" => X},

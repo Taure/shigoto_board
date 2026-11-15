@@ -19,6 +19,8 @@ What it does follows the `redact` application env:
 
 Independently of that setting:
 
+- the `meta` keys Shigoto keeps for itself, those that start with `_shigoto`
+  (`_shigoto_deps`, `_shigoto_carrier`), are not shown, also not by a hook;
 - a value Shigoto has encrypted is shown as `[encrypted]`, never as ciphertext;
 - while Shigoto has an encryption key configured the host has declared job
   arguments sensitive, so `args` and `meta` are shown as `[encrypted]` and
@@ -39,6 +41,10 @@ under an unremarkable key is shown. Use `all` or a hook when that matters.
 -doc "The job as the board may show it.".
 -spec job(map()) -> map().
 job(Job) ->
+    without_own_keys(redacted(Job)).
+
+-spec redacted(map()) -> map().
+redacted(Job) ->
     case shigoto_board:redact() of
         {callback, {Module, Function}} ->
             try Module:Function(Job) of
@@ -55,6 +61,37 @@ job(Job) ->
                 false -> masked(Job, Keys)
             end
     end.
+
+%% Shigoto keeps what it needs itself in `meta`, under keys that start with
+%% `_shigoto`: the ids a job waits for, the context a propagator carries.
+-spec without_own_keys(map()) -> map().
+without_own_keys(#{meta := Meta} = Job) ->
+    Job#{meta := visible_meta(Meta)};
+without_own_keys(Job) ->
+    Job.
+
+-spec visible_meta(term()) -> term().
+visible_meta(Meta) when is_map(Meta) ->
+    #{Key => Value || Key := Value <- Meta, not is_own_key(Key)};
+visible_meta(Meta) when is_binary(Meta) ->
+    try json:decode(Meta) of
+        Decoded when is_map(Decoded) ->
+            case visible_meta(Decoded) of
+                Decoded -> Meta;
+                Visible -> iolist_to_binary(json:encode(Visible))
+            end;
+        _NotAnObject ->
+            Meta
+    catch
+        _:_ -> Meta
+    end;
+visible_meta(Meta) ->
+    Meta.
+
+-spec is_own_key(term()) -> boolean().
+is_own_key(<<"_shigoto", _/binary>>) -> true;
+is_own_key(Key) when is_atom(Key) -> is_own_key(atom_to_binary(Key));
+is_own_key(_Key) -> false.
 
 %% Failing closed: if Shigoto cannot say, the arguments are treated as sensitive.
 -spec encryption_enabled() -> boolean().

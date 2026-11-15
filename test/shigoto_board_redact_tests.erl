@@ -20,6 +20,7 @@ redact_test_() ->
             fun a_hook_decides/0,
             fun a_failing_hook_hides_everything/0,
             fun errors_in_any_shape/0,
+            fun shigotos_own_meta_keys_are_not_shown/0,
             fun the_pages_show_the_masked_job/0
         ]}.
 
@@ -222,6 +223,38 @@ errors_in_any_shape() ->
      || Errors <- [~"not json", ~"{}", undefined, 7, <<255>>]
     ].
 
+shigotos_own_meta_keys_are_not_shown() ->
+    Own = #{
+        ~"_shigoto_deps" => [41, 42],
+        ~"_shigoto_carrier" => #{~"traceparent" => ?SECRET},
+        ~"_shigoto_later" => ?SECRET
+    },
+    Kept = #{~"trace" => ~"abc", ~"nested" => #{~"_shigoto_deps" => ~"not shigoto's"}},
+    Meta = maps:merge(Own, Kept),
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            ?assertEqual(
+                {Setting, Kept},
+                {Setting, json:decode(maps:get(meta, ?M:job(#{meta => json(Meta)})))}
+            ),
+            ?assertEqual({Setting, Kept}, {Setting, maps:get(meta, ?M:job(#{meta => Meta}))}),
+            ?assertEqual(
+                {Setting, #{note => 1}},
+                {Setting, maps:get(meta, ?M:job(#{meta => #{'_shigoto_deps' => [1], note => 1}}))}
+            )
+        end
+     || Setting <- [[], [~"password"], {shigoto_board_test_redact, as_is}]
+    ],
+    application:set_env(shigoto_board, redact, {shigoto_board_test_redact, as_is}),
+    [
+        ?assertEqual(
+            {Untouched, Untouched}, {Untouched, maps:get(meta, ?M:job(#{meta => Untouched}))}
+        )
+     || Untouched <- [~"{\"a\": 1}", ~"[redacted]", ~"\"text\"", <<255, 254>>, 7, undefined]
+    ],
+    ?assertEqual(#{args => #{~"_shigoto_deps" => 1}}, ?M:job(#{args => #{~"_shigoto_deps" => 1}})).
+
 error_text_test_() ->
     S = ?SECRET,
     Cases = [
@@ -284,7 +317,15 @@ the_pages_show_the_masked_job() ->
         nomatch, binary:match(Jobs, ~"&quot;session_token&quot;:&quot;[redacted]&quot;")
     ),
     ?assertNotEqual(nomatch, binary:match(Jobs, ~"auth failed: password=[redacted]")),
-    ?assertNotEqual(nomatch, binary:match(Dlq, ~"auth failed: password=[redacted]")).
+    ?assertNotEqual(nomatch, binary:match(Dlq, ~"auth failed: password=[redacted]")),
+    Waiting = Job#{
+        meta => json(#{~"_shigoto_deps" => [4711], ~"_shigoto_carrier" => #{~"tp" => ?SECRET}})
+    },
+    Shown = iolist_to_binary(shigoto_board_html:jobs_html([Waiting], #{page => 1})),
+    [
+        ?assertEqual({Hidden, nomatch}, {Hidden, binary:match(Shown, Hidden)})
+     || Hidden <- [~"_shigoto", ~"4711", ?SECRET]
+    ].
 
 json(Term) ->
     iolist_to_binary(json:encode(Term)).
