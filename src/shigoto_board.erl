@@ -20,6 +20,7 @@ can be changed while the node runs.
     max_page/0,
     stream_lifetime_ms/0,
     auth/0,
+    auth/1,
     redrive_all_max/0,
     confirm_secret/0,
     trusted_origins/0,
@@ -55,6 +56,7 @@ can be changed while the node runs.
 -type auth() :: none | {module(), atom()}.
 -type auth_error() ::
     auth_not_configured
+    | {auth_none_in_production, Environment :: term()}
     | {invalid_auth, term()}
     | {auth_callback_not_exported, {module(), atom(), 1}}.
 
@@ -241,6 +243,7 @@ Who may use the board. There is no default: the host must set `auth` to
   as `Module:Function(Req, Attempt)` or `Module:Function(Req)`; see
   `m:shigoto_board_auth` for what it is asked and what it may answer, or
 - `none`, the explicit opt-out for a board that is protected some other way.
+  It is not accepted in production, see `auth/1`.
 
 Anything else is an error and the router refuses to build its routes.
 """.
@@ -263,6 +266,38 @@ auth() ->
         undefined ->
             {error, auth_not_configured}
     end.
+
+-doc """
+`auth/0` for a node whose Nova environment (`{nova, [{environment, _}]}`,
+what `nova:get_environment/0` answers and a router is handed) is
+`Environment`.
+
+`none` is an error when that is `prod` or `production`, as an atom or as
+text and whatever the case: the board then refuses to start and to build its
+routes. A board that something in front of it protects in production says so
+with a hook that answers `true`.
+""".
+-spec auth(Environment :: term()) -> {ok, auth()} | {error, auth_error()}.
+auth(Environment) ->
+    case auth() of
+        {ok, none} ->
+            case is_production(Environment) of
+                true -> {error, {auth_none_in_production, Environment}};
+                false -> {ok, none}
+            end;
+        Other ->
+            Other
+    end.
+
+-spec is_production(term()) -> boolean().
+is_production(Environment) when is_atom(Environment) ->
+    is_production(atom_to_binary(Environment));
+is_production(Environment) when is_binary(Environment), byte_size(Environment) =< 10 ->
+    lists:member(string:lowercase(Environment), [~"prod", ~"production"]);
+is_production(Environment) when is_list(Environment), length(Environment) =< 10 ->
+    is_production(<<<<C>> || C <- Environment, is_integer(C), C >= 0, C < 128>>);
+is_production(_Environment) ->
+    false.
 
 -doc """
 How many discarded jobs one confirmed "Redrive all" puts back, newest first.

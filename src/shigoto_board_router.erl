@@ -13,9 +13,9 @@
 %%
 %% A route group has one security callback, so every kind of attempt the
 %% host's auth hook can tell apart is a group of its own.
-routes(_Env) ->
+routes(Environment) ->
     ok = usable_options(),
-    Authenticated = authenticated(),
+    Authenticated = authenticated(Environment),
     [
         group(Authenticated, fun shigoto_board_auth:view/1, [
             {"/", fun shigoto_board_page_controller:index/1, #{methods => [get]}},
@@ -90,8 +90,8 @@ usable_options() ->
 
 %% The board can pause queues and re-run or cancel jobs, so it never mounts
 %% without the host having decided who may reach it.
-authenticated() ->
-    case shigoto_board:auth() of
+authenticated(Environment) ->
+    case shigoto_board:auth(Environment) of
         {ok, none} ->
             ?LOG_WARNING(#{
                 msg => ~"shigoto_board_mounted_without_auth",
@@ -104,7 +104,7 @@ authenticated() ->
             ?LOG_ERROR(#{
                 msg => ~"shigoto_board_refusing_to_mount",
                 reason => Reason,
-                fix => ~"set {auth, {Module, Function}} or {auth, none} in the shigoto_board env"
+                fix => ~"set auth to {Module, Function}, or to none outside production"
             }),
             error({shigoto_board_refusing_to_mount, Reason})
     end.

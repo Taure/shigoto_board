@@ -65,7 +65,8 @@ A checklist for the host. Each point is explained in the section it names.
 1. **`auth` is a callback that checks who is asking.** `{auth, none}` is only
    for a board that something in front of it already authenticates for every
    request: a listener bound to a private interface, or a reverse proxy that
-   authenticates. A network that is merely internal is not that. See
+   authenticates. A network that is merely internal is not that. It is
+   refused when Nova's environment is `prod` or `production`. See
    [Authentication](#authentication-required).
 2. **People who may look are told from people who may act.** Answer
    `{true, #{shigoto_board_read_only => true}}` for a viewer, or give the hook
@@ -115,6 +116,22 @@ mount until the host has decided who may reach it. `auth` must be one of:
 With `auth` missing or set to anything else, building the routes fails with
 `{shigoto_board_refusing_to_mount, Reason}` and Nova does not start. A hook
 that is not exported with one or two arguments is rejected the same way.
+
+`none` is not accepted in production. When the node's Nova environment
+(`{nova, [{environment, prod}]}` in `sys.config`) is `prod` or `production`,
+the board refuses to mount with
+`{shigoto_board_refusing_to_mount, {auth_none_in_production, prod}}` and to
+start with `{shigoto_board_refusing_to_start, {auth_none_in_production, prod}}`.
+A board that a proxy or a private listener protects in production says so with
+a hook of its own, which is one line and can be found by whoever reads the
+config:
+
+```erlang
+behind_the_proxy(_Req) -> true.
+```
+
+Nova's environment is `dev` when the host does not set it, so this only helps
+a host that names its production environment.
 
 A complete callback using HTTP basic auth:
 

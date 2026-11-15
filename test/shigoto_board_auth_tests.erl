@@ -24,6 +24,7 @@ config_test_() ->
         fun invalid_auth_refuses_to_mount/0,
         fun unexported_callback_refuses_to_mount/0,
         fun none_is_an_explicit_opt_out/0,
+        fun none_is_refused_in_production/0,
         fun callback_secures_every_route/0,
         fun a_hook_with_two_arguments_is_told_the_attempt/0,
         fun a_hook_with_one_argument_is_asked_as_before/0,
@@ -43,6 +44,7 @@ quiet() ->
 
 restore(Level) ->
     application:unset_env(shigoto_board, auth),
+    application:unset_env(nova, environment),
     ok = logger:set_primary_config(level, Level).
 
 missing_auth_refuses_to_mount() ->
@@ -87,6 +89,59 @@ none_is_an_explicit_opt_out() ->
         [false],
         lists:usort([maps:get(security, Group) || Group <- shigoto_board_router:routes(dev)])
     ).
+
+%% Nova hands the router the environment the host named. A board that asks
+%% nobody is for a machine of one's own.
+none_is_refused_in_production() ->
+    application:set_env(shigoto_board, auth, none),
+    [
+        begin
+            Refused = {auth_none_in_production, Environment},
+            ?assertEqual({error, Refused}, shigoto_board:auth(Environment)),
+            ?assertError(
+                {shigoto_board_refusing_to_mount, Refused},
+                shigoto_board_router:routes(Environment)
+            ),
+            application:set_env(nova, environment, Environment),
+            ?assertEqual(
+                {error, {shigoto_board_refusing_to_start, Refused}},
+                shigoto_board_app:start(normal, [])
+            ),
+            ?assertEqual(undefined, whereis(shigoto_board_sup))
+        end
+     || Environment <- [prod, production, 'PROD', ~"prod", ~"Production", "production"]
+    ],
+    [
+        begin
+            ?assertEqual({Environment, {ok, none}}, {Environment, shigoto_board:auth(Environment)}),
+            ?assertMatch([#{security := false} | _], shigoto_board_router:routes(Environment))
+        end
+     || Environment <- [dev, test, staging, preprod, undefined, 42, ~"dev", [prod]]
+    ],
+    application:set_env(shigoto_board, auth, ?AUTH),
+    ?assertEqual({ok, ?AUTH}, shigoto_board:auth(prod)),
+    ?assertMatch(
+        [#{security := Asked} | _] when is_function(Asked, 1), shigoto_board_router:routes(prod)
+    ),
+    Log = shigoto_board_test_log:start(),
+    try
+        application:set_env(shigoto_board, auth, none),
+        ?assertMatch([_ | _], shigoto_board_router:routes(dev)),
+        ?assertError(_, shigoto_board_router:routes(prod)),
+        ?assertMatch(
+            [
+                #{level := warning, msg := ~"shigoto_board_mounted_without_auth"},
+                #{
+                    level := error,
+                    msg := ~"shigoto_board_refusing_to_mount",
+                    reason := {auth_none_in_production, prod}
+                }
+            ],
+            shigoto_board_test_log:events()
+        )
+    after
+        shigoto_board_test_log:stop(Log)
+    end.
 
 callback_secures_every_route() ->
     [
