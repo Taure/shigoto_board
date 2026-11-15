@@ -1,19 +1,21 @@
 -module(shigoto_board_redact).
 -moduledoc """
-Decides what of a job's `args`, `meta` and error text the board shows.
+Decides what of a job's `args`, `meta`, tags and error text the board shows.
 
 Job arguments routinely carry credentials and personal data, and error text is
 the printed crash reason, which can repeat them. Everyone who can open the
 board would see them, so `job/1` is applied to every job before it is rendered.
 What it does follows the `redact` application env:
 
-- a list of key names (default `password`, `passwd`, `secret`, `token`,
-  `authorization`, `credential`, `cookie`, `key`): in `args` and `meta` the
-  value of every key whose name contains one of them, at any depth and
-  whatever the case, becomes `[redacted]`. String values and error text are
-  scanned for the same names followed by `=`, `:`, `=>` or `:=` and a value,
-  and for `Bearer`/`Basic` credentials. `[]` turns masking off.
-- `all`: `args`, `meta` and error text are never shown.
+- a list of key names (default `password`, `passwd`, `pwd`, `passphrase`,
+  `secret`, `token`, `jwt`, `authorization`, `credential`, `cookie`,
+  `session`, `signature`, `private`, `key`, `otp`, `cvv`, `ssn`, `iban`): in
+  `args` and `meta` the value of every key whose name contains one of them, at
+  any depth and whatever the case, becomes `[redacted]`. String values, tags
+  and error text are scanned for the same names followed by `=`, `:`, `=>` or
+  `:=` and a value, and for `Bearer`/`Basic` credentials. `[]` turns masking
+  off.
+- `all`: `args`, `meta`, tags and error text are never shown.
 - `{Module, Function}`: `Module:Function(Job)` returns the job to show and
   nothing else is masked. If it fails, nothing is shown.
 
@@ -25,15 +27,20 @@ Independently of that setting:
   ciphertext, also when a hook returns it;
 - while Shigoto has an encryption key configured the host has declared job
   arguments sensitive, so `args` and `meta` are shown as `[encrypted]` and
-  error text as `[redacted]` (it is stored unencrypted and can quote the
-  decrypted arguments). Only a `{Module, Function}` hook overrides this.
+  tags and error text as `[redacted]` (they are stored unencrypted, and an
+  error can quote the decrypted arguments). Only a `{Module, Function}` hook
+  overrides this.
 
 Matching is by name, so it is a safety net, not a guarantee: a secret stored
 under an unremarkable key is shown. Use `all` or a hook when that matters.
 
+A name matches as a part of a key, so the default `ssn` also masks
+`processName` and `otp` masks `footprint`. That errs on the side of masking;
+set your own list when it hides too much.
+
 Whoever decided what is shown, a string in `args` or `meta` is cut to 2048
-bytes, a key to 256, and marked ` ... [N bytes, cut]`; `m:shigoto_board_html`
-cuts error text the same way where it writes it.
+bytes, a key or a tag to 256, and marked ` ... [N bytes, cut]`;
+`m:shigoto_board_html` cuts error text the same way where it writes it.
 Masking reads a value once from start to end, so its cost follows the size of
 the value.
 """.
@@ -175,7 +182,14 @@ hidden(Job, Label) ->
         (put_back(Error))#{~"attempt" => attempt(Error), ~"error" => ?REDACTED}
      || Error <- errors(Job)
     ],
-    Job#{args => Label, meta => Label, errors => Errors}.
+    hidden_tags(Job#{args => Label, meta => Label, errors => Errors}).
+
+%% Tags are stored as they were given, whatever is encrypted.
+-spec hidden_tags(map()) -> map().
+hidden_tags(#{tags := Tags} = Job) when Tags =/= [], Tags =/= ~"[]" ->
+    Job#{tags := [?REDACTED]};
+hidden_tags(Job) ->
+    Job.
 
 %% Whether the entry is a job put back and for how long is not job data, and
 %% is what tells it from a failed attempt.
@@ -193,7 +207,26 @@ masked(Job, Keys) ->
             Field => document(Value, Keys, Pattern)
          || Field := Value <- maps:with([args, meta], Job)
         },
-    maps:merge(Job, Fields#{errors => Errors}).
+    Tags = #{tags => masked_tags(Value, Pattern) || tags := Value <- maps:with([tags], Job)},
+    maps:merge(Job, maps:merge(Fields, Tags#{errors => Errors})).
+
+%% Tags arrive as a list or as the JSON text of one.
+-spec masked_tags(term(), names()) -> term().
+masked_tags(Tags, Pattern) when is_list(Tags) ->
+    [masked_tag(Tag, Pattern) || Tag <- Tags];
+masked_tags(Tags, Pattern) when is_binary(Tags) ->
+    try json:decode(Tags) of
+        Decoded when is_list(Decoded) -> masked_tags(Decoded, Pattern);
+        _NotAList -> text(Tags, Pattern)
+    catch
+        _:_ -> text(Tags, Pattern)
+    end;
+masked_tags(Tags, _Pattern) ->
+    Tags.
+
+-spec masked_tag(term(), names()) -> term().
+masked_tag(Tag, Pattern) when is_binary(Tag) -> text(Tag, Pattern);
+masked_tag(Tag, _Pattern) -> Tag.
 
 %% args and meta arrive as a JSON document (binary) or an already decoded map.
 -spec document(term(), [binary()], names()) -> term().
@@ -477,10 +510,15 @@ names(Keys) -> {binary:compile_pattern(Keys ++ ?SCHEMES), Keys}.
 %% A page shows a bounded part of any one value, whoever decided what is shown.
 -spec bounded(map()) -> map().
 bounded(Job) ->
+    Tags = #{tags => bounded_tags(Value) || tags := Value <- maps:with([tags], Job)},
     maps:merge(
-        Job,
+        maps:merge(Job, Tags),
         #{Field => bounded_document(Value) || Field := Value <- maps:with([args, meta], Job)}
     ).
+
+-spec bounded_tags(term()) -> term().
+bounded_tags(Tags) when is_list(Tags) -> [bounded_key(Tag) || Tag <- Tags];
+bounded_tags(Tags) -> Tags.
 
 -spec bounded_document(term()) -> term().
 bounded_document(Text) when is_binary(Text) ->

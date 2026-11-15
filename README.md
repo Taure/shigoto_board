@@ -226,13 +226,15 @@ Job arguments often hold credentials and personal data, and error text is the
 printed crash reason, which can repeat them. Before a job is shown, `redact`
 decides what is masked:
 
-- a list of key names (default `password`, `passwd`, `secret`, `token`,
-  `authorization`, `credential`, `cookie`, `key`) - in args and meta the value
-  of every key whose name contains one of them, at any depth and in any case,
-  is shown as `[redacted]`. String values and error text are scanned for the
-  same names followed by a value (`token=...`, `"password":"..."`,
-  `secret => ...`) and for `Bearer`/`Basic` credentials. `[]` turns it off.
-- `all` - args, meta and error text are never shown.
+- a list of key names (default `password`, `passwd`, `pwd`, `passphrase`,
+  `secret`, `token`, `jwt`, `authorization`, `credential`, `cookie`,
+  `session`, `signature`, `private`, `key`, `otp`, `cvv`, `ssn`, `iban`) - in
+  args and meta the value of every key whose name contains one of them, at any
+  depth and in any case, is shown as `[redacted]`. String values, tags and
+  error text are scanned for the same names followed by a value (`token=...`,
+  `"password":"..."`, `secret => ...`) and for `Bearer`/`Basic` credentials.
+  `[]` turns it off.
+- `all` - args, meta, tags and error text are never shown.
 - `{Module, Function}` - `Module:Function(Job)` returns the job map to show and
   the board masks nothing else. If it fails, nothing is shown.
 
@@ -245,12 +247,15 @@ start with `_shigoto`, such as `_shigoto_deps` and `_shigoto_carrier`) are never
 shown, and a value Shigoto encrypted is shown as `[encrypted]`, also when a
 hook returns it.
 While Shigoto has an encryption key configured, args and meta are shown as
-`[encrypted]` and error text as `[redacted]` for every job, because errors are
-stored unencrypted and can quote the decrypted arguments. Use a
-`{Module, Function}` hook to show more.
+`[encrypted]` and tags and error text as `[redacted]` for every job, because
+both are stored unencrypted and an error can quote the decrypted arguments.
+Use a `{Module, Function}` hook to show more.
 
-Matching is by name. A secret stored under an unremarkable key is shown, so
-use `all` or a hook when the default is not enough.
+Matching is by name. A secret stored under an unremarkable key is shown, and so
+is personal data such as an email address in a tag, so use `all` or a hook when
+the default is not enough. A name matches as a part of a key: the default `ssn`
+also masks `processName` and `otp` masks `footprint`. Set your own list when
+the default hides too much.
 
 ### Browser policy
 

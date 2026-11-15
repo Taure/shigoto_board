@@ -21,7 +21,24 @@ Configuration of the board, read from the `shigoto_board` application env.
 
 -define(CONFIRM_SECRET, {shigoto_board, confirm_secret}).
 -define(REDACT_KEYS, [
-    ~"password", ~"passwd", ~"secret", ~"token", ~"authorization", ~"credential", ~"cookie", ~"key"
+    ~"password",
+    ~"passwd",
+    ~"pwd",
+    ~"passphrase",
+    ~"secret",
+    ~"token",
+    ~"jwt",
+    ~"authorization",
+    ~"credential",
+    ~"cookie",
+    ~"session",
+    ~"signature",
+    ~"private",
+    ~"key",
+    ~"otp",
+    ~"cvv",
+    ~"ssn",
+    ~"iban"
 ]).
 
 -type auth() :: none | {module(), atom()}.
@@ -157,7 +174,7 @@ trusted_origins() ->
     end.
 
 -doc """
-How job `args`, `meta` and error text are masked before they are shown; see
+How job `args`, `meta`, tags and error text are masked before they are shown; see
 `m:shigoto_board_redact`. The `redact` env is a list of key names, `all` or
 `{Module, Function}`. Anything else is treated as `all`.
 """.

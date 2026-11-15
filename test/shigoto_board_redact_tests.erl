@@ -7,6 +7,12 @@
 redact_test_() ->
     {foreach, fun() -> application:set_env(shigoto_board, prefix, ~"/shigoto") end, fun cleanup/1, [
             fun default_keys_are_masked_at_any_depth/0,
+            fun the_default_names/0,
+            fun tags_are_scanned_like_text/0,
+            fun tags_are_hidden_where_everything_is/0,
+            fun a_hook_decides_about_tags/0,
+            fun a_long_tag_is_cut/0,
+            fun the_job_page_shows_masked_tags/0,
             fun decoded_maps_are_masked_too/0,
             fun other_values_are_kept/0,
             fun unreadable_args_are_not_shown/0,
@@ -56,6 +62,152 @@ default_keys_are_masked_at_any_depth() ->
         },
         json:decode(Shown)
     ).
+
+the_default_names() ->
+    Masked = [
+        ~"pwd",
+        ~"db_pwd",
+        ~"passphrase",
+        ~"jwt",
+        ~"id_jwt",
+        ~"session",
+        ~"sessionId",
+        ~"signature",
+        ~"x_signature",
+        ~"private",
+        ~"privateKey",
+        ~"otp",
+        ~"otp_code",
+        ~"cvv",
+        ~"card_cvv",
+        ~"ssn",
+        ~"SSN",
+        ~"iban",
+        ~"customerIban"
+    ],
+    Kept = [~"email", ~"card", ~"discarded", ~"pin", ~"shipping", ~"pass", ~"bypass", ~"name"],
+    Args = #{Key => ?SECRET || Key <- Masked ++ Kept},
+    ?assertEqual(
+        maps:merge(
+            #{Key => ~"[redacted]" || Key <- Masked},
+            #{Key => ?SECRET || Key <- Kept}
+        ),
+        json:decode(maps:get(args, ?M:job(#{args => json(Args)})))
+    ),
+    #{errors := [#{~"error" := Text}]} = ?M:job(#{
+        errors => [
+            #{
+                ~"attempt" => 1,
+                ~"error" =>
+                    <<"otp=", ?SECRET/binary, " jwt: ", ?SECRET/binary, " email=ada@example.com">>
+            }
+        ]
+    }),
+    ?assertEqual(~"otp=[redacted] jwt: [redacted] email=ada@example.com", Text).
+
+tags_are_scanned_like_text() ->
+    Tags = [
+        ~"tenant:acme",
+        <<"token=", ?SECRET/binary>>,
+        <<"Bearer ", ?SECRET/binary>>,
+        <<"api_key: ", ?SECRET/binary>>,
+        ~"ada@example.com",
+        7,
+        null
+    ],
+    Shown = [
+        ~"tenant:acme",
+        ~"token=[redacted]",
+        ~"Bearer [redacted]",
+        ~"api_key: [redacted]",
+        ~"ada@example.com",
+        7,
+        null
+    ],
+    ?assertEqual(Shown, maps:get(tags, ?M:job(#{tags => Tags}))),
+    ?assertEqual(Shown, maps:get(tags, ?M:job(#{tags => json(Tags)}))),
+    ?assertEqual(
+        ~"token=[redacted] and more",
+        maps:get(tags, ?M:job(#{tags => <<"token=", ?SECRET/binary, " and more">>}))
+    ),
+    ?assertEqual(
+        ~"\"token=[redacted]", maps:get(tags, ?M:job(#{tags => <<"\"token=", ?SECRET/binary>>}))
+    ),
+    ?assertEqual([], maps:get(tags, ?M:job(#{tags => []}))),
+    ?assertEqual(7, maps:get(tags, ?M:job(#{tags => 7}))),
+    ?assertNot(is_map_key(tags, ?M:job(#{}))),
+    application:set_env(shigoto_board, redact, []),
+    ?assertEqual(Tags, maps:get(tags, ?M:job(#{tags => Tags}))).
+
+tags_are_hidden_where_everything_is() ->
+    Tags = [~"tenant:acme", <<"customer:", ?SECRET/binary>>],
+    Hidden = fun() ->
+        [
+            ?assertEqual(
+                {Given, [~"[redacted]"]}, {Given, maps:get(tags, ?M:job(#{tags => Given}))}
+            )
+         || Given <- [Tags, json(Tags), ?SECRET, 7]
+        ],
+        ?assertEqual([], maps:get(tags, ?M:job(#{tags => []}))),
+        ?assertEqual(~"[]", maps:get(tags, ?M:job(#{tags => ~"[]"}))),
+        ?assertNot(is_map_key(tags, ?M:job(#{})))
+    end,
+    application:set_env(shigoto_board, redact, all),
+    Hidden(),
+    application:set_env(shigoto_board, redact, {shigoto_board_test_redact, crash}),
+    Hidden(),
+    application:unset_env(shigoto_board, redact),
+    application:set_env(shigoto, encryption_key, crypto:strong_rand_bytes(32)),
+    Hidden().
+
+a_hook_decides_about_tags() ->
+    Tags = [<<"token=", ?SECRET/binary>>],
+    application:set_env(shigoto_board, redact, {shigoto_board_test_redact, as_is}),
+    ?assertEqual(Tags, maps:get(tags, ?M:job(#{tags => Tags}))).
+
+a_long_tag_is_cut() ->
+    Long = binary:copy(~"t", 5000),
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            [Short, Cut] = maps:get(tags, ?M:job(#{tags => [~"short", Long]})),
+            ?assertEqual({Setting, ~"short"}, {Setting, Short}),
+            ?assertEqual(
+                {Setting, <<(binary:copy(~"t", 256))/binary, " ... [5000 bytes, cut]">>},
+                {Setting, Cut}
+            )
+        end
+     || Setting <- [[], [~"password"], {shigoto_board_test_redact, as_is}]
+    ],
+    application:set_env(shigoto_board, redact, []),
+    Html = iolist_to_binary(
+        shigoto_board_html:jobs_html(
+            [
+                #{
+                    id => 1,
+                    state => ~"available",
+                    tags => [binary:copy(~"t", 200) || _ <- lists:seq(1, 100)]
+                }
+            ],
+            #{page => 1}
+        )
+    ),
+    ?assert(byte_size(Html) < 10000, byte_size(Html)),
+    ?assertNotEqual(nomatch, binary:match(Html, ~" ... [20198 bytes, cut]")).
+
+the_job_page_shows_masked_tags() ->
+    Job = #{
+        id => 1,
+        state => ~"available",
+        tags => [~"tenant:acme", <<"token=", ?SECRET/binary>>]
+    },
+    Html = iolist_to_binary(shigoto_board_html:jobs_html([Job], #{page => 1})),
+    ?assertEqual(nomatch, binary:match(Html, ?SECRET)),
+    ?assertNotEqual(nomatch, binary:match(Html, ~"tenant:acme, token=[redacted]")),
+    application:set_env(shigoto_board, redact, all),
+    Hidden = iolist_to_binary(shigoto_board_html:jobs_html([Job], #{page => 1})),
+    ?assertEqual(nomatch, binary:match(Hidden, ~"acme")),
+    ?assertNotEqual(nomatch, binary:match(Hidden, ~"Tags:</span> <span>[redacted]</span>")).
 
 decoded_maps_are_masked_too() ->
     Job = ?M:job(#{args => #{~"token" => ?SECRET, secret => ?SECRET, ~"n" => 1}}),

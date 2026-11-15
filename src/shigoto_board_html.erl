@@ -24,11 +24,11 @@ errors, meta), so three rules hold for everything rendered here:
   `esc/1`), whatever its type. That includes carriage returns and line feeds,
   which are written as `&#13;` and `&#10;`: the markup is sent over SSE, where
   either one ends a line.
-- A job's `args`, `meta` and error text pass through
+- A job's `args`, `meta`, tags and error text pass through
   `shigoto_board_redact:job/1` before they are written out.
 - What is written out of one job is bounded: 2048 bytes of any one string in
-  `args` or `meta` and of any one error, 32768 bytes of `args` and of `meta` as
-  a whole. What was cut is marked ` ... [N bytes, cut]`, `N` being the size
+  `args` or `meta`, of any one error and of the tags together, 32768 bytes of
+  `args` and of `meta` as a whole. What was cut is marked ` ... [N bytes, cut]`, `N` being the size
   before the cut.
 - No dynamic value is ever part of a Datastar expression. Datastar evaluates
   `data-on:*`, `data-init` and `data-show` values as JavaScript after the HTML
@@ -768,7 +768,10 @@ detail_row(Sig, Job, Columns) ->
         ]),
         detail_section(~"Meta", [
             detail_kv(~"Progress", [text(maps:get(progress, Job, 0)), ~"%"]),
-            detail_kv(~"Tags", esc(fmt_tags(maps:get(tags, Job, [])))),
+            detail_kv(
+                ~"Tags",
+                esc(shigoto_board_text:cut(fmt_tags(maps:get(tags, Job, [])), ?ERROR_BYTES))
+            ),
             ~"<pre class=\"detail-pre\">",
             esc(Meta),
             ~"</pre>"
