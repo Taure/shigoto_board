@@ -866,6 +866,7 @@ a_long_value_is_cut_test_() ->
         fun a_long_string_is_cut_with_a_marker/0,
         fun a_cut_never_splits_a_character/0,
         fun a_long_key_is_cut/0,
+        fun keys_that_are_cut_to_the_same_text_stay_apart/0,
         fun a_cut_applies_whatever_decided_what_is_shown/0,
         fun a_page_shows_a_bounded_document/0,
         fun a_document_too_large_to_read_is_not_shown/0,
@@ -901,6 +902,29 @@ a_long_key_is_cut() ->
     [Shown] = maps:keys(Args),
     ?assertMatch(<<"kkkk", _/binary>>, Shown),
     ?assert(is_binary(Shown) andalso byte_size(Shown) < 300).
+
+keys_that_are_cut_to_the_same_text_stay_apart() ->
+    Start = binary:copy(~"k", 300),
+    Keys = [<<Start/binary, End/binary>> || End <- [~"a", ~"b", ~"c"]],
+    Nested = #{Key => Key || Key <- Keys},
+    Cut = <<(binary:copy(~"k", 256))/binary, " ... [301 bytes, cut]">>,
+    Expected = #{
+        Cut => hd(Keys),
+        <<Cut/binary, " #2">> => lists:nth(2, Keys),
+        <<Cut/binary, " #3">> => lists:last(Keys)
+    },
+    [
+        begin
+            #{args := Shown} = ?M:job(#{args => As(Nested#{~"inner" => Nested, ~"short" => 1})}),
+            ?assertEqual(
+                {Name, Expected#{~"inner" => Expected, ~"short" => 1}}, {Name, Read(Shown)}
+            )
+        end
+     || {Name, As, Read} <- [
+            {map, fun(Map) -> Map end, fun(Map) -> Map end},
+            {text, fun json/1, fun json:decode/1}
+        ]
+    ].
 
 a_cut_applies_whatever_decided_what_is_shown() ->
     Long = binary:copy(~"y", 100000),

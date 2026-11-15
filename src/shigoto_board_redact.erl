@@ -71,7 +71,8 @@ job costs what its shown part costs, however large it is:
   of more than 262144 bytes is not read and is shown as
   `[N bytes, not shown]`;
 - a string in `args` or `meta` and an error text are cut to 2048 bytes, a key
-  or a tag to 256, and marked ` ... [N bytes, cut]`;
+  or a tag to 256, and marked ` ... [N bytes, cut]`; keys that are the same
+  text after the cut are told apart by ` #2`, ` #3`;
 - of a job's tags the first 256 are kept and the job says how many more there
   are under `more_tags`.
 
@@ -288,7 +289,15 @@ is_own_key(_Key) -> false.
 %% A frame is ciphertext whoever decided what is shown, at any depth.
 -spec value(term(), mode()) -> term().
 value(Map, Mode) when is_map(Map) ->
-    #{shown_key(Key) => entry(Key, Value, Mode) || Key := Value <- Map};
+    Entries = [
+        {shown_key(Key), entry(Key, Value, Mode)}
+     || Key := Value <- maps:iterator(Map, ordered)
+    ],
+    Shown = maps:from_list(Entries),
+    case map_size(Shown) =:= map_size(Map) of
+        true -> Shown;
+        false -> maps:from_list(numbered(Entries, #{}))
+    end;
 value(List, Mode) when is_list(List) ->
     [value(Value, Mode) || Value <- List];
 value(<<"enc:", _/binary>>, _Mode) ->
@@ -304,6 +313,20 @@ entry(Key, Value, Mode) ->
         true -> ?REDACTED;
         false -> value(Value, Mode)
     end.
+
+%% Keys that differ after the cut are the same text when they are shown. The
+%% second and later ones say which they are, so no value goes missing.
+-spec numbered([{term(), term()}], #{term() => pos_integer()}) -> [{term(), term()}].
+numbered([{Key, Value} | Rest], Seen) ->
+    case Seen of
+        #{Key := Times} when is_binary(Key) ->
+            Numbered = <<Key/binary, " #", (integer_to_binary(Times + 1))/binary>>,
+            [{Numbered, Value} | numbered(Rest, Seen#{Key := Times + 1})];
+        #{} ->
+            [{Key, Value} | numbered(Rest, Seen#{Key => 1})]
+    end;
+numbered([], _Seen) ->
+    [].
 
 -spec shown_key(term()) -> term().
 shown_key(Key) when is_binary(Key) -> shigoto_board_text:cut(Key, ?KEY_BYTES);
