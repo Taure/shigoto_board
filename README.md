@@ -282,6 +282,10 @@ from the board's own routes, never from a CDN.
   The error history tells a failed attempt from a job Shigoto put back because
   the node could not run it (worker not loaded, a resilience gate that did not
   answer): a put-back is listed with its reason and is not counted as an error.
+  **Runs** is how many times a node took the job, runs that snoozed or were
+  given back included, with how many more it may take before a failure
+  discards it. Shigoto raises `max_attempts` each time it gives a run back, so
+  the two counters are not shown as a fraction.
 - **Batches** - Active batch monitoring
 - **Cron** - Configured cron entries
 - **Failures** - Stale (zombie) jobs with heartbeat detail

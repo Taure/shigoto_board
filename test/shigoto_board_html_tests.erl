@@ -367,6 +367,66 @@ dlq_truncates_long_error_test() ->
     ?assert(has(B, ~"\x{2026}")),
     ?assertNot(has(B, binary:copy(~"x", 200))).
 
+runs_are_shown_with_what_is_left_test_() ->
+    Left = fun(N) ->
+        <<" <span class=\"text-dim\">(", (integer_to_binary(N))/binary, " left)</span></td>">>
+    end,
+    Jobs = fun(Job) ->
+        render(shigoto_board_html:jobs_html([Job#{id => 7}], filters()))
+    end,
+    [
+        {"a job given back twenty times", fun() ->
+            B = Jobs(#{state => ~"available", attempt => 21, max_attempts => 23}),
+            ?assert(has(B, <<">21", (Left(2))/binary>>)),
+            ?assertNot(has(B, ~"21/23")),
+            ?assert(has(B, ~">Runs</th>")),
+            ?assertNot(has(B, ~"Attempt</th>"))
+        end},
+        {"a running job", fun() ->
+            B = Jobs(#{state => ~"executing", attempt => 1, max_attempts => 3}),
+            ?assert(has(B, <<">1", (Left(2))/binary>>))
+        end},
+        {"more runs than the maximum", fun() ->
+            B = Jobs(#{state => ~"retryable", attempt => 4, max_attempts => 3}),
+            ?assert(has(B, <<">4", (Left(0))/binary>>))
+        end},
+        {"counters that are not numbers", fun() ->
+            B = Jobs(#{state => ~"available", attempt => ~"two", max_attempts => null}),
+            ?assert(has(B, ~">two</td>")),
+            ?assertNot(has(B, ~" left)"))
+        end}
+    ] ++
+        [
+            {binary_to_list(State), fun() ->
+                B = Jobs(#{state => State, attempt => 2, max_attempts => 5}),
+                ?assert(has(B, ~"<td class=\"text-right\">2</td>")),
+                ?assertNot(has(B, ~" left)"))
+            end}
+         || State <- [~"completed", ~"discarded", ~"cancelled"]
+        ] ++
+        [
+            {"dead-letter", fun() ->
+                [Job] = discarded(),
+                B = render(
+                    shigoto_board_html:dlq_html([Job#{attempt => 9, max_attempts => 9}])
+                ),
+                ?assert(has(B, ~">Runs</th>")),
+                ?assert(has(B, ~"<td class=\"text-right\">9</td>")),
+                ?assertNot(has(B, ~"9/9")),
+                ?assertNot(has(B, ~"Attempt</th>"))
+            end},
+            {"failures", fun() ->
+                B = render(shigoto_board_html:failures_html([#{id => 1, attempt => 2}])),
+                ?assert(has(B, ~">Runs</th>")),
+                ?assertNot(has(B, ~"Attempt</th>"))
+            end},
+            {"an error names its run", fun() ->
+                B = Jobs(#{state => ~"retryable", errors => put_back_entries()}),
+                ?assert(has(B, ~"class=\"error-attempt\">Run 1</span>")),
+                ?assertNot(has(B, ~">Attempt 1<"))
+            end}
+        ].
+
 put_back_entries() ->
     [
         #{~"attempt" => 1, ~"error" => ~"error:boom", ~"at" => ~"2026-07-04T10:00:00Z"},

@@ -527,7 +527,7 @@ failures_html(Stale) ->
         card(
             Title,
             table(
-                [~"ID", ~"Worker", ~"Queue", ~"Attempt", ~"Last Heartbeat"],
+                [~"ID", ~"Worker", ~"Queue", ~"Runs", ~"Last Heartbeat"],
                 [~"mono", ~"mono", ~"", ~"text-right", ~"text-red"],
                 [stale_row(J) || J <- Stale]
             )
@@ -567,7 +567,7 @@ dlq_html(Jobs, Role) ->
         card(
             Title,
             table(
-                [~"ID", ~"Worker", ~"Queue", ~"Attempt", ~"Last Error", ~"Discarded"] ++
+                [~"ID", ~"Worker", ~"Queue", ~"Runs", ~"Last Error", ~"Discarded"] ++
                     for_operator(Role, [~"Actions"]),
                 [~"mono", ~"mono", ~"", ~"text-right", ~"", ~"text-dim"] ++
                     for_operator(Role, [~""]),
@@ -584,11 +584,7 @@ dlq_row(P, J0, Role) ->
             {~"mono", IdBin},
             {~"mono", text(maps:get(worker, J, ~"unknown"))},
             {~"", text(maps:get(queue, J, ~"default"))},
-            {~"text-right", [
-                text(maps:get(attempt, J, 0)),
-                ~"/",
-                text(maps:get(max_attempts, J, 3))
-            ]},
+            {~"text-right", text(maps:get(attempt, J, 0))},
             {~"", last_error(maps:get(errors, J, []))},
             {~"text-dim", timestamp(maps:get(discarded_at, J, undefined))}
         ] ++ for_operator(Role, [{~"", redrive_button(P, IdBin)}])
@@ -712,7 +708,7 @@ jobs_table(P, Jobs, FilterQs, Role) ->
     Now = erlang:universaltime(),
     [
         ~"<table><thead><tr><th></th><th>ID</th><th>Worker</th><th>Queue</th><th>State</th>",
-        ~"<th class=\"text-right\">Attempt</th><th>Inserted</th>",
+        ~"<th class=\"text-right\">Runs</th><th>Inserted</th>",
         for_operator(Role, [~"<th>Actions</th>"]),
         ~"</tr></thead><tbody>",
         [job_rows(P, Job, Now, FilterQs, Role) || Job <- Jobs],
@@ -735,11 +731,7 @@ job_rows(P, Job0, Now, FilterQs, Role) ->
         td(~"mono", text(maps:get(worker, Job, ~"unknown"))),
         td(~"", text(maps:get(queue, Job, ~"default"))),
         td(~"", [~"<span class=\"badge ", state_badge(JobState), ~"\">", text(JobState), ~"</span>"]),
-        td(~"text-right", [
-            text(maps:get(attempt, Job, 0)),
-            ~"/",
-            text(maps:get(max_attempts, Job, 3))
-        ]),
+        td(~"text-right", runs(JobState, Job)),
         td(~"text-dim", time_ago(maps:get(inserted_at, Job, undefined), Now)),
         for_operator(Role, [
             ~"<td class=\"actions-cell\">",
@@ -749,6 +741,29 @@ job_rows(P, Job0, Now, FilterQs, Role) ->
         ~"</tr>",
         detail_row(Sig, Job, length(for_operator(Role, [actions])) + 7)
     ].
+
+%% Shigoto counts a run each time a node takes a job, and raises `max_attempts`
+%% by one each time a run is given back (a snooze, a put-back, a node that
+%% stops), so `attempt` over `max_attempts` reads as far more failures than
+%% there were. The difference is what holds: the runs the job may still take.
+runs(State, Job) ->
+    Runs = maps:get(attempt, Job, 0),
+    [text(Runs), runs_left(State, Runs, maps:get(max_attempts, Job, undefined))].
+
+runs_left(State, _Runs, _Most) when
+    State =:= ~"completed"; State =:= ~"discarded"; State =:= ~"cancelled"
+->
+    ~"";
+runs_left(_State, Runs, Most) when is_integer(Runs), is_integer(Most), Most > Runs ->
+    left(Most - Runs);
+runs_left(_State, Runs, Most) when is_integer(Runs), is_integer(Most) ->
+    left(0);
+runs_left(_State, _Runs, _Most) ->
+    ~"".
+
+-spec left(integer()) -> iodata().
+left(Runs) ->
+    [~" <span class=\"text-dim\">(", integer_to_binary(Runs), ~" left)</span>"].
 
 %% The buttons Shigoto has something to do for: it retries a job that was
 %% discarded or cancelled, and cancels one that has not finished.
@@ -839,7 +854,7 @@ error_entry(ErrMap) when is_map(ErrMap) ->
         none ->
             Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),
             [
-                ~"<div class=\"error-entry\"><span class=\"error-attempt\">Attempt ",
+                ~"<div class=\"error-entry\"><span class=\"error-attempt\">Run ",
                 text(Attempt),
                 ~"</span><pre class=\"detail-pre error-msg\">",
                 esc(Msg),
