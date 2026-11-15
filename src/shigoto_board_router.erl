@@ -1,18 +1,28 @@
 -module(shigoto_board_router).
+-moduledoc """
+The board's routes: all pages, the per-page live streams, the queue and job
+actions and the static assets, on the host's Nova listener under the
+configured prefix.
+
+The `/sse/:page` route returns `{stream, ...}`, held open by
+`m:shigoto_board_sse` and fed by `m:shigoto_board_poller`. Assets are literal
+routes, not a wildcard directory: no request data is ever joined onto a path.
+
+A route group has one security callback, so every kind of attempt the host's
+auth hook can tell apart is a group of its own.
+
+Building the routes fails, and Nova does not start, when `auth` is missing or
+unusable (`shigoto_board:auth/1`) or an option is set to a value the board
+cannot use (`shigoto_board:check_options/0`).
+""".
 -behaviour(nova_router).
 
 -include_lib("kernel/include/logger.hrl").
 
 -export([routes/1]).
 
-%% All pages, the per-page SSE streams, the queue/job actions and the static
-%% assets run on the host's Nova listener under the configured prefix. The
-%% /sse/:page route returns {stream, ...}, held open by shigoto_board_sse
-%% and fed by shigoto_board_poller (see those modules + novaframework/nova#387). Assets are literal routes, not
-%% a wildcard directory: no request data is ever joined onto a path.
-%%
-%% A route group has one security callback, so every kind of attempt the
-%% host's auth hook can tell apart is a group of its own.
+-doc "The route groups for a node whose Nova environment is `Environment`.".
+-spec routes(Environment :: term()) -> [map()].
 routes(Environment) ->
     ok = usable_options(),
     Authenticated = authenticated(Environment),
@@ -27,7 +37,7 @@ routes(Environment) ->
             {"/failures", fun shigoto_board_page_controller:failures/1, #{methods => [get]}},
             {"/dlq", fun shigoto_board_page_controller:dlq/1, #{methods => [get]}},
             {"/sse/:page", fun shigoto_board_sse:stream/1, #{methods => [get]}},
-            {"/heartbeat", fun(_) -> {status, 200} end, #{methods => [get]}},
+            {"/heartbeat", fun shigoto_board_page_controller:heartbeat/1, #{methods => [get]}},
             {"/assets/css/shigoto_board.css", fun shigoto_board_asset_controller:stylesheet/1, #{
                 methods => [get]
             }},

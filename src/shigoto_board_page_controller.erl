@@ -21,6 +21,7 @@ A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
     cron/1,
     failures/1,
     dlq/1,
+    heartbeat/1,
     page_inner/2,
     page_inner/3,
     page_atom/1,
@@ -30,15 +31,16 @@ A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
     has_control_character/1
 ]).
 
--define(PAGE_SIZE, 25).
 -define(MAX_FILTER_BYTES, 255).
--define(STATES, [
-    ~"available", ~"executing", ~"retryable", ~"completed", ~"discarded", ~"cancelled"
-]).
 
 %% ---------------------------------------------------------------------------
 %% controllers
 %% ---------------------------------------------------------------------------
+
+-doc "GET <prefix>/heartbeat: 200 for whoever the auth hook lets through.".
+-spec heartbeat(map()) -> {status, 200}.
+heartbeat(_Req) ->
+    {status, 200}.
 
 index(Req) ->
     full(Req, ~"", stream_path(~"overview"), inner_for(Req, overview, undefined)).
@@ -120,7 +122,9 @@ inner(failures, _, _) ->
     shigoto_board_html:failures_html(ok_list(shigoto_dashboard:stale_jobs()));
 inner(dlq, _, Role) ->
     Discarded = ok_list(
-        shigoto_dashboard:search_jobs(#{state => ~"discarded", limit => ?PAGE_SIZE})
+        shigoto_dashboard:search_jobs(#{
+            state => ~"discarded", limit => shigoto_board_html:page_size()
+        })
     ),
     shigoto_board_html:dlq_html(Discarded, Role);
 inner(cron, _, _) ->
@@ -201,7 +205,7 @@ has_control_character(Value) when is_binary(Value) ->
     <<<<Byte>> || <<Byte>> <= Value, Byte < 16#20 orelse Byte =:= 16#7F>> =/= <<>>.
 
 state_filter(State) ->
-    case lists:member(State, ?STATES) of
+    case lists:member(State, shigoto_board_html:states()) of
         true -> State;
         false -> ~""
     end.
@@ -218,7 +222,8 @@ text_filter(_) ->
 
 search_map(Filters) ->
     Page = page_of(Filters),
-    Base = #{limit => ?PAGE_SIZE, offset => (Page - 1) * ?PAGE_SIZE},
+    PageSize = shigoto_board_html:page_size(),
+    Base = #{limit => PageSize, offset => (Page - 1) * PageSize},
     with_filter(
         state,
         maps:get(filter_state, Filters, ~""),

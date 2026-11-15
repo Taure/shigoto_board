@@ -18,7 +18,7 @@ role renders for an `operator`.
 ## Output safety
 
 Job rows are data an attacker may control (worker and queue names, args, tags,
-errors, meta), so three rules hold for everything rendered here:
+errors, meta), so these rules hold for everything rendered here:
 
 - Every dynamic value is HTML-escaped where it is written out (`text/1`,
   `esc/1`), whatever its type. That includes carriage returns and line feeds,
@@ -63,7 +63,9 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
     failures_html/1,
     dlq_html/1,
     dlq_html/2,
-    uri_encode/1
+    uri_encode/1,
+    page_size/0,
+    states/0
 ]).
 
 -type notice() ::
@@ -75,6 +77,9 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 -export_type([notice/0]).
 
 -define(PAGE_SIZE, 25).
+-define(STATES, [
+    ~"available", ~"executing", ~"retryable", ~"completed", ~"discarded", ~"cancelled"
+]).
 -define(DOCUMENT_BYTES, 32768).
 -define(ERROR_BYTES, 2048).
 -define(LAST_ERROR_BYTES, 160).
@@ -102,6 +107,14 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 %% ---------------------------------------------------------------------------
 %% shell
 %% ---------------------------------------------------------------------------
+
+-doc "How many jobs a page of the jobs table and of the dead-letter table holds.".
+-spec page_size() -> pos_integer().
+page_size() -> ?PAGE_SIZE.
+
+-doc "The states a job can be in, which are the states the jobs page filters by.".
+-spec states() -> [binary()].
+states() -> ?STATES.
 
 -doc """
 Full page shell around a live region. StreamPath opens the SSE stream;
@@ -658,12 +671,7 @@ filter_bar(P, Filters) ->
             [
                 ~"<select class=\"filter-select\" name=\"state\">",
                 state_option(FS, ~"", ~"All"),
-                state_option(FS, ~"available", ~"Available"),
-                state_option(FS, ~"executing", ~"Executing"),
-                state_option(FS, ~"retryable", ~"Retryable"),
-                state_option(FS, ~"completed", ~"Completed"),
-                state_option(FS, ~"discarded", ~"Discarded"),
-                state_option(FS, ~"cancelled", ~"Cancelled"),
+                [state_option(FS, State, capitalise(State)) || State <- ?STATES],
                 ~"</select>"
             ]
         ),
