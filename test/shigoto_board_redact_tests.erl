@@ -20,6 +20,7 @@ redact_test_() ->
             fun unreadable_args_are_not_shown/0,
             fun ciphertext_is_never_shown/0,
             fun everything_is_hidden_while_encryption_is_on/0,
+            fun an_encrypted_job_is_hidden_without_the_key/0,
             fun everything_is_hidden_when_shigoto_cannot_say/0,
             fun configured_keys_replace_the_defaults/0,
             fun an_empty_list_turns_masking_off/0,
@@ -415,6 +416,57 @@ everything_is_hidden_while_encryption_is_on() ->
     ),
     application:set_env(shigoto_board, redact, {shigoto_board_test_redact, args_only}),
     ?assertMatch(#{args := <<"{\"plain\"", _/binary>>, errors := []}, ?M:job(Job)).
+
+%% A node that serves the board need not hold the key the jobs were
+%% encrypted with. What tells an encrypted job is the row.
+an_encrypted_job_is_hidden_without_the_key() ->
+    ?assertNot(shigoto_crypto:is_enabled()),
+    Plain = json(#{~"note" => ~"stored before the key was set"}),
+    Rest = #{
+        id => 7,
+        tags => [~"tenant:acme", <<"customer:", ?SECRET/binary>>],
+        errors => [#{~"attempt" => 2, ~"error" => <<"error:{badmatch,", ?SECRET/binary, "}">>}]
+    },
+    Hidden = #{
+        id => 7,
+        args => ~"[encrypted]",
+        meta => ~"[encrypted]",
+        tags => [~"[redacted]"],
+        errors => [#{~"attempt" => 2, ~"error" => ~"[redacted]"}]
+    },
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            ?assertEqual(
+                {Setting, Columns,
+                    maps:merge(Hidden, #{Column => ~"[encrypted]" || Column := _ <- Columns})},
+                {Setting, Columns, ?M:job(maps:merge(Rest, Columns))}
+            )
+        end
+     || Setting <- [[~"password"], []],
+        Columns <- [
+            #{args => ~"\"enc:v2:AAAA\"", meta => ~"\"enc:v2:BBBB\""},
+            #{args => ~"\"enc:AAAA\"", meta => Plain},
+            #{args => Plain, meta => ~"\"enc:v2:BBBB\""},
+            #{args => ~"enc:v2:AAAA", meta => #{~"note" => 1}},
+            #{args => Plain, meta => Plain, result => ~"\"enc:v2:CCCC\""},
+            #{args => Plain, meta => Plain, result => ~"enc:CCCC", deps_results => ~"{}"}
+        ]
+    ],
+    application:unset_env(shigoto_board, redact),
+    ?assertMatch(
+        #{
+            args := Plain,
+            tags := [~"tenant:acme", _],
+            errors := [#{~"error" := <<"error:", _/binary>>}]
+        },
+        ?M:job(Rest#{args => Plain, meta => #{~"nested" => ~"enc:AAAA"}, result => ~"\"done\""})
+    ),
+    application:set_env(shigoto_board, redact, {shigoto_board_test_redact, as_is}),
+    ?assertMatch(
+        #{args := ~"[encrypted]", tags := [~"tenant:acme", _]},
+        ?M:job(Rest#{args => ~"\"enc:v2:AAAA\""})
+    ).
 
 everything_is_hidden_when_shigoto_cannot_say() ->
     meck:new(shigoto_crypto, [non_strict, no_link]),

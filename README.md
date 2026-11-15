@@ -81,7 +81,8 @@ A checklist for the host. Each point is explained in the section it names.
 4. **The release has cowboy 2.21.0 and cowlib 2.22.0 or later.** Check with
    `rebar3 tree`; a host's own deps decide. See [How it works](#how-it-works).
 5. **Job data is not shown to people who should not see it.** With a Shigoto
-   encryption key set the board shows no args, meta, tags or error text.
+   encryption key set the board shows no args, meta, tags or error text, and
+   it shows none of a job that is stored encrypted when it has no key itself.
    Without one, set `redact` to `all`, to your own key list or to a hook when
    args hold credentials or personal data: the default list is a safety net.
    See [Redaction](#redaction).
@@ -289,6 +290,9 @@ hook returns it.
 While Shigoto has an encryption key configured, args and meta are shown as
 `[encrypted]` and tags and error text as `[redacted]` for every job, because
 both are stored unencrypted and an error can quote the decrypted arguments.
+A job whose args, meta or result is stored encrypted is shown the same way by
+a node that has no key, so a board served from a node that runs no jobs hides
+the same jobs.
 Use a `{Module, Function}` hook to show more.
 
 A name of four letters or fewer matches a whole word of a key, or that word

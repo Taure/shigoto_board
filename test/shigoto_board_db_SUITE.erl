@@ -31,7 +31,8 @@ listens on port 5562, or on `SHIGOTO_BOARD_TEST_DB_PORT`.
     a_job_discarded_among_those_asked_about_refuses_the_confirmation/1,
     what_shigoto_does_not_do_changes_nothing/1,
     a_database_that_is_gone_is_said_on_the_page/1,
-    nothing_shigoto_encrypts_is_shown/1
+    nothing_shigoto_encrypts_is_shown/1,
+    an_encrypted_job_is_hidden_on_a_node_without_the_key/1
 ]).
 
 -define(SERVER, shigoto_board_test_server).
@@ -76,7 +77,10 @@ groups() ->
             what_shigoto_does_not_do_changes_nothing,
             a_database_that_is_gone_is_said_on_the_page
         ]},
-        {encrypted, [], [nothing_shigoto_encrypts_is_shown]}
+        {encrypted, [], [
+            nothing_shigoto_encrypts_is_shown,
+            an_encrypted_job_is_hidden_on_a_node_without_the_key
+        ]}
     ].
 
 init_per_suite(Config) ->
@@ -151,7 +155,9 @@ every_page_shows_what_is_stored(Config) ->
         ~"overview" => [~"default", Worker],
         ~"queues" => [~"default", ~">Pause</button>"],
         ~"workers" => [Worker],
-        ~"jobs" => [cell(Parked), cell(Discarded), Worker, ~"shown-args", ~"shown-meta", ~"blue"],
+        ~"jobs" => [
+            cell(Parked), cell(Discarded), Worker, ~"shown-args", ~"shown-meta", ~"blue, shown-tag"
+        ],
         ~"batches" => [cell(Batch), Worker],
         ~"cron" => [~"yearly_tidy", ~"0 0 1 1 *", Worker],
         ~"failures" => [cell(Stale), Worker],
@@ -363,6 +369,51 @@ nothing_shigoto_encrypts_is_shown(Config) ->
     ?assert(has(JobsPage, ~"[redacted]")),
     ?assert(has(page(Server, ~"/shigoto/dlq"), ~"[redacted]")),
     ?assertEqual(4, map_size(maps:with([parked, discarded, parent, child], Stored))).
+
+%% The jobs were stored and run by a node that has the key. The node that
+%% serves the board has none: it cannot open args and meta, and it must not
+%% show the tags and the error text that are stored beside them in the clear.
+an_encrypted_job_is_hidden_on_a_node_without_the_key(Config) ->
+    Server = server(Config),
+    Canary = <<"CANARY", (binary:encode_hex(crypto:strong_rand_bytes(8)))/binary>>,
+    #{parked := Parked, discarded := Discarded} = stored(Canary),
+    %% Shigoto keeps values out of the error text it writes while it has a
+    %% key. A row that failed before the key was set has them.
+    #{} = shigoto_db:query(
+        ?POOL,
+        ~"""
+        UPDATE shigoto_jobs
+        SET errors = jsonb_build_array(jsonb_build_object('attempt', 1, 'error', $2::text))
+        WHERE id = $1
+        """,
+        [Discarded, <<"{error,<<\"", Canary/binary, "-error\">>}">>]
+    ),
+    [application:unset_env(shigoto, Key) || Key <- [encryption_key, encryption_write_format]],
+    ?assertNot(shigoto_crypto:is_enabled()),
+    {ok, Read} = shigoto_dashboard:search_jobs(#{}),
+    Stored = iolist_to_binary(io_lib:format(~"~0p", [Read])),
+    [
+        ?assertEqual({Part, true}, {Part, has(Stored, <<Canary/binary, Part/binary>>)})
+     || Part <- [~"-tag", ~"-error"]
+    ],
+    ?assert(has(Stored, ~"enc:v2:")),
+    Jobs = [[~"/shigoto/jobs?state=", State] || State <- [~"", ~"available", ~"discarded"]],
+    Pages = [page(Server, Path) || Path <- [Path || {_Page, Path} <- ?PAGES] ++ Jobs],
+    Frames = [frame(Server, Page) || {Page, _Path} <- ?PAGES, Page =/= ~"cron"],
+    Answers = [acted(Server, ~"/shigoto/dlq/redrive-all")],
+    ?assertEqual({11, 7, 1}, {length(Pages), length(Frames), length(Answers)}),
+    ok = clear_of(Pages, 1, Canary),
+    ok = clear_of(Frames, 101, Canary),
+    ok = clear_of(Answers, 201, Canary),
+    JobsPage = page(Server, ~"/shigoto/jobs"),
+    [
+        ?assertEqual({Id, true}, {Id, has(JobsPage, cell(integer_to_binary(Id)))})
+     || Id <- [Parked, Discarded]
+    ],
+    ?assert(has(JobsPage, ~"[encrypted]")),
+    ?assert(has(JobsPage, ~"[redacted]")),
+    ?assertNot(has(JobsPage, ~"blue, ")),
+    ?assert(has(page(Server, ~"/shigoto/dlq"), ~"[redacted]")).
 
 %%----------------------------------------------------------------------
 %% Helpers

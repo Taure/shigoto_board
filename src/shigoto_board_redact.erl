@@ -57,7 +57,10 @@ Independently of that setting:
   arguments sensitive, so `args` and `meta` are shown as `[encrypted]` and
   tags and error text as `[redacted]` (they are stored unencrypted, and an
   error can quote the decrypted arguments). Only a `{Module, Function}` hook
-  overrides this.
+  overrides this;
+- the same goes for a job whose `args`, `meta` or result is stored encrypted,
+  on a node that has no key: the node that serves the board need not be one
+  that runs jobs, and what tells an encrypted job is the row.
 
 ## How much of a value is read
 
@@ -136,7 +139,7 @@ job(Job) ->
         all ->
             hidden(Job, ?REDACTED);
         {keys, Keys} ->
-            case encryption_enabled() of
+            case encryption_enabled() orelse is_encrypted(Job) of
                 true -> hidden(Job, ?ENCRYPTED);
                 false -> shown(Job, names(Keys))
             end
@@ -168,6 +171,17 @@ encryption_enabled() ->
         _:_ -> true
     end.
 
+%% Shigoto encrypts `args`, `meta` and a result as a whole, and the row says
+%% so to a node that has no key to open it with.
+-spec is_encrypted(map()) -> boolean().
+is_encrypted(Job) ->
+    [] =/= [Field || Field := Value <- maps:with([args, meta, result], Job), is_frame(Value)].
+
+-spec is_frame(term()) -> boolean().
+is_frame(<<"enc:", _/binary>>) -> true;
+is_frame(<<"\"enc:", _/binary>>) -> true;
+is_frame(_Value) -> false.
+
 -spec hidden(map(), binary()) -> map().
 hidden(Job0, Label) ->
     Job = maps:remove(more_tags, Job0),
@@ -175,7 +189,8 @@ hidden(Job0, Label) ->
         (put_back(Error))#{~"attempt" => attempt(Error), ~"error" => ?REDACTED}
      || Error <- errors(Job)
     ],
-    hidden_tags(Job#{args => Label, meta => Label, errors => Errors}).
+    Results = #{Field => Label || Field := _ <- maps:with([result, deps_results], Job)},
+    hidden_tags(maps:merge(Job#{args => Label, meta => Label, errors => Errors}, Results)).
 
 %% Tags are stored as they were given, whatever is encrypted.
 -spec hidden_tags(map()) -> map().
