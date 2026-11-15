@@ -156,6 +156,15 @@ jobs_render_filter_and_actions_test() ->
     ?assert(has(B, ~"$_open_7")),
     ?assert(has(B, ~"detail-row")).
 
+every_filter_has_a_label_that_names_it_test() ->
+    B = render(shigoto_board_html:jobs_html(jobs(), filters())),
+    Controls = [Id || Name <- [~"select", ~"input"], {#{~"id" := Id}, _} <- elements(B, Name)],
+    Labels = [{For, Text} || {#{~"for" := For}, Text} <- elements(B, ~"label")],
+    ?assertEqual([~"State", ~"Queue", ~"Worker"], [Text || {_For, Text} <- Labels]),
+    ?assertEqual(lists:sort(Controls), lists:sort([For || {For, _Text} <- Labels])),
+    ?assertEqual(3, length(lists:usort(Controls))),
+    ?assertEqual(3, length(elements(B, ~"label"))).
+
 jobs_empty_state_test() ->
     B = render(shigoto_board_html:jobs_html([], filters())),
     ?assert(has(B, ~"No jobs match the current filters")).
@@ -163,7 +172,10 @@ jobs_empty_state_test() ->
 batches_render_progress_test() ->
     B = render(shigoto_board_html:batches_html(batches())),
     %% (4 + 1) / 10 = 50%
-    ?assertMatch([{#{~"max" := ~"100", ~"value" := ~"50"}, _}], elements(B, ~"progress")),
+    ?assertMatch(
+        [{#{~"max" := ~"100", ~"value" := ~"50", ~"aria-label" := ~"50% done"}, ~"50%"}],
+        elements(B, ~"progress")
+    ),
     ?assert(has(B, ~"my_cb")).
 
 cron_render_test() ->

@@ -56,6 +56,8 @@ be the board's own constants.
     ~"src",
     ~"class",
     ~"id",
+    ~"for",
+    ~"aria-label",
     ~"colspan",
     ~"max",
     ~"method",
@@ -340,12 +342,14 @@ nothing_is_styled_inline_test() ->
     ],
     Html = iolist_to_binary(?HTML:batches_html(Batches)),
     ?assertEqual(nomatch, binary:match(Html, ~"style")),
-    {match, Values} = re:run(
-        Html, ~"<progress class=\"bar\" max=\"100\" value=\"([0-9]+)\"></progress>", [
-            global, {capture, [1], binary}
+    ?assertEqual(
+        [~"12", ~"50", ~"100", ~"100"],
+        [
+            Value
+         || {#{~"value" := Value, ~"max" := ~"100"}, _Text} <-
+                shigoto_board_test_markup:elements(Html, ~"progress")
         ]
-    ),
-    ?assertEqual([[~"12"], [~"50"], [~"100"], [~"100"]], Values).
+    ).
 
 policy_test() ->
     #{~"content-security-policy" := Policy} = Headers = ?HTML:csp_headers(),

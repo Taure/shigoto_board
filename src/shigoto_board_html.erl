@@ -476,10 +476,15 @@ batch_row(B) ->
 %% An element, not a styled width: the policy has no `'unsafe-inline'` for
 %% styles, so a `style` attribute would be dropped by the browser.
 progress_bar(Pct) ->
+    Done = integer_to_binary(percent(Pct)),
     [
         ~"<progress class=\"bar\" max=\"100\" value=\"",
-        integer_to_binary(percent(Pct)),
-        ~"\"></progress>"
+        Done,
+        ~"\" aria-label=\"",
+        Done,
+        ~"% done\">",
+        Done,
+        ~"%</progress>"
     ].
 
 -spec percent(integer()) -> 0..100.
@@ -668,8 +673,9 @@ filter_bar(P, Filters) ->
         ~"/jobs\">",
         filter_group(
             ~"State",
+            ~"filter-state",
             [
-                ~"<select class=\"filter-select\" name=\"state\">",
+                ~"<select class=\"filter-select\" id=\"filter-state\" name=\"state\">",
                 state_option(FS, ~"", ~"All"),
                 [state_option(FS, State, capitalise(State)) || State <- ?STATES],
                 ~"</select>"
@@ -677,28 +683,32 @@ filter_bar(P, Filters) ->
         ),
         filter_group(
             ~"Queue",
+            ~"filter-queue",
             [
-                ~"<input class=\"filter-input\" type=\"text\" name=\"queue\" placeholder=\"e.g. default\" value=\"",
+                ~"<input class=\"filter-input\" id=\"filter-queue\" type=\"text\" name=\"queue\" placeholder=\"e.g. default\" value=\"",
                 esc(fmt(FQ)),
                 ~"\">"
             ]
         ),
         filter_group(
             ~"Worker",
+            ~"filter-worker",
             [
-                ~"<input class=\"filter-input\" type=\"text\" name=\"worker\" placeholder=\"e.g. my_worker\" value=\"",
+                ~"<input class=\"filter-input\" id=\"filter-worker\" type=\"text\" name=\"worker\" placeholder=\"e.g. my_worker\" value=\"",
                 esc(fmt(FW)),
                 ~"\">"
             ]
         ),
-        ~"<div class=\"filter-group\"><label class=\"filter-label\">&nbsp;</label>",
+        ~"<div class=\"filter-group\"><span class=\"filter-label\">&nbsp;</span>",
         ~"<button class=\"btn btn-sm\" type=\"submit\">Filter</button></div>",
         ~"</form></div>"
     ].
 
-filter_group(Label, Control) ->
+filter_group(Label, Id, Control) ->
     [
-        ~"<div class=\"filter-group\"><label class=\"filter-label\">",
+        ~"<div class=\"filter-group\"><label class=\"filter-label\" for=\"",
+        Id,
+        ~"\">",
         Label,
         ~"</label>",
         Control,
