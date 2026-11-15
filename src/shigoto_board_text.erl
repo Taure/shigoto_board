@@ -1,0 +1,35 @@
+-module(shigoto_board_text).
+-moduledoc """
+Bounds on how much of one value the board renders.
+""".
+
+-export([cut/2, shortened/2]).
+
+-doc """
+`Text` when it is at most `Max` bytes, otherwise its first `Max` bytes followed
+by ` ... [N bytes, cut]`, where `N` is the size of `Text`. A cut never falls
+inside a UTF-8 character.
+""".
+-spec cut(binary(), pos_integer()) -> binary().
+cut(Text, Max) when byte_size(Text) =< Max ->
+    Text;
+cut(Text, Max) ->
+    Size = integer_to_binary(byte_size(Text)),
+    <<(whole_characters(binary:part(Text, 0, Max)))/binary, " ... [", Size/binary, " bytes, cut]">>.
+
+-doc """
+`Text` when it is at most `Max` bytes, otherwise its first `Max` bytes followed
+by an ellipsis. For names, where the size does not matter.
+""".
+-spec shortened(binary(), pos_integer()) -> binary().
+shortened(Text, Max) when byte_size(Text) =< Max ->
+    Text;
+shortened(Text, Max) ->
+    <<(whole_characters(binary:part(Text, 0, Max)))/binary, (~"\x{2026}")/binary>>.
+
+-spec whole_characters(binary()) -> binary().
+whole_characters(Part) ->
+    case unicode:characters_to_binary(Part) of
+        {incomplete, Whole, _Rest} when is_binary(Whole) -> Whole;
+        _ -> Part
+    end.

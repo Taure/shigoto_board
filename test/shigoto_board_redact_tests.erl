@@ -349,3 +349,121 @@ the_pages_show_the_masked_job() ->
 
 json(Term) ->
     iolist_to_binary(json:encode(Term)).
+
+%% ---------------------------------------------------------------------------
+%% cost
+%% ---------------------------------------------------------------------------
+
+-define(SHAPES, [
+    ~"key:<<,",
+    ~"token=\"",
+    ~"secret:'",
+    ~"keykeykey",
+    ~"password = ",
+    ~"{token, \"",
+    ~"bearer ",
+    ~"basic  x ",
+    ~"x_secret_y.z-",
+    ~"token\\\"\\\"'>>  ",
+    ~"cookie => <<\"a\\\"",
+    ~"plain text without a name in it "
+]).
+
+work_grows_with_the_size_of_a_value_not_its_square_test_() ->
+    {setup, fun() -> application:set_env(shigoto_board, prefix, ~"/shigoto") end, fun cleanup/1, [
+        {timeout, 120, {binary_to_list(Shape), fun() -> linear(Shape) end}}
+     || Shape <- ?SHAPES
+    ]}.
+
+linear(Shape) ->
+    Small = reductions(Shape, 32 * 1024),
+    Large = reductions(Shape, 128 * 1024),
+    ?assert(Large < 8 * Small, #{shape => Shape, small => Small, large => Large}),
+    ?assert(Large < 30_000_000, #{shape => Shape, large => Large}).
+
+reductions(Shape, Bytes) ->
+    Text = binary:copy(Shape, Bytes div byte_size(Shape)),
+    Job = #{
+        args => #{~"note" => Text},
+        meta => json(#{~"note" => Text}),
+        errors => [#{~"attempt" => 1, ~"error" => Text}]
+    },
+    Parent = self(),
+    {Worker, Monitor} = spawn_monitor(fun() ->
+        {reductions, Before} = process_info(self(), reductions),
+        _ = ?M:job(Job),
+        {reductions, After} = process_info(self(), reductions),
+        Parent ! {reductions, self(), After - Before}
+    end),
+    receive
+        {reductions, Worker, Used} ->
+            erlang:demonitor(Monitor, [flush]),
+            Used;
+        {'DOWN', Monitor, process, Worker, Reason} ->
+            error({redaction_failed, Reason})
+    after 100000 -> error(redaction_did_not_finish)
+    end.
+
+a_long_value_is_cut_test_() ->
+    {setup, fun() -> application:set_env(shigoto_board, prefix, ~"/shigoto") end, fun cleanup/1, [
+        fun a_long_string_is_cut_with_a_marker/0,
+        fun a_cut_never_splits_a_character/0,
+        fun a_long_key_is_cut/0,
+        fun a_cut_applies_whatever_decided_what_is_shown/0,
+        fun a_page_shows_a_bounded_document/0
+    ]}.
+
+a_long_string_is_cut_with_a_marker() ->
+    Long = binary:copy(~"0123456789abcdef", 28 * 1024),
+    #{args := #{~"blob" := Shown, ~"n" := 1}, meta := Meta} =
+        ?M:job(#{
+            args => #{~"blob" => Long, ~"n" => 1},
+            meta => json(#{~"list" => [Long, ~"short"]})
+        }),
+    Marker = <<" ... [", (integer_to_binary(byte_size(Long)))/binary, " bytes, cut]">>,
+    Expected = <<(binary:part(Long, 0, 2048))/binary, Marker/binary>>,
+    ?assertEqual(Expected, Shown),
+    ?assertEqual(#{~"list" => [Expected, ~"short"]}, json:decode(Meta)),
+    Short = binary:copy(~"x", 2048),
+    ?assertEqual(#{~"k" => Short}, maps:get(args, ?M:job(#{args => #{~"k" => Short}}))).
+
+a_cut_never_splits_a_character() ->
+    Long = binary:copy(~"\x{20AC}", 1000),
+    #{args := #{~"blob" := Shown}} = ?M:job(#{args => #{~"blob" => <<"a", Long/binary>>}}),
+    [Kept, _Marker] = binary:split(Shown, ~" ... ["),
+    ?assertEqual(<<"a", (binary:copy(~"\x{20AC}", 682))/binary>>, Kept),
+    ?assertEqual(Shown, unicode:characters_to_binary(Shown)).
+
+a_long_key_is_cut() ->
+    Key = binary:copy(~"k", 5000),
+    #{args := Args} = ?M:job(#{args => #{Key => 1}}),
+    [Shown] = maps:keys(Args),
+    ?assertMatch(<<"kkkk", _/binary>>, Shown),
+    ?assert(is_binary(Shown) andalso byte_size(Shown) < 300).
+
+a_cut_applies_whatever_decided_what_is_shown() ->
+    Long = binary:copy(~"y", 100000),
+    [
+        begin
+            application:set_env(shigoto_board, redact, Setting),
+            #{args := #{~"blob" := Shown}} = ?M:job(#{args => #{~"blob" => Long}}),
+            ?assertEqual({Setting, true}, {Setting, byte_size(Shown) < 2200})
+        end
+     || Setting <- [[], [~"password"], {shigoto_board_test_redact, as_is}]
+    ].
+
+a_page_shows_a_bounded_document() ->
+    Args = #{integer_to_binary(N) => binary:copy(~"v", 2000) || N <- lists:seq(1, 400)},
+    Job = #{
+        id => 7,
+        worker => ~"w",
+        queue => ~"default",
+        state => ~"available",
+        args => json(Args),
+        meta => Args,
+        errors => [#{~"attempt" => N, ~"error" => binary:copy(~"e", 100000)} || N <- [1, 2]]
+    },
+    Html = iolist_to_binary(shigoto_board_html:jobs_html([Job], #{page => 1})),
+    ?assert(byte_size(Html) < 100000, byte_size(Html)),
+    ?assertEqual(4, length(binary:matches(Html, ~" bytes, cut]"))),
+    ?assertEqual(2, length(binary:matches(Html, ~" ... [100000 bytes, cut]"))).

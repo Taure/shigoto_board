@@ -22,6 +22,10 @@ errors, meta), so three rules hold for everything rendered here:
   either one ends a line.
 - A job's `args`, `meta` and error text pass through
   `shigoto_board_redact:job/1` before they are written out.
+- What is written out of one job is bounded: 2048 bytes of any one string in
+  `args` or `meta` and of any one error, 32768 bytes of `args` and of `meta` as
+  a whole. What was cut is marked ` ... [N bytes, cut]`, `N` being the size
+  before the cut.
 - No dynamic value is ever part of a Datastar expression. Datastar evaluates
   `data-on:*`, `data-init` and `data-show` values as JavaScript after the HTML
   parser has undone the escaping, so escaping cannot protect them. Expressions
@@ -51,6 +55,9 @@ See `csp_headers/0` for the Content-Security-Policy and why it has to keep
 ]).
 
 -define(PAGE_SIZE, 25).
+-define(DOCUMENT_BYTES, 32768).
+-define(ERROR_BYTES, 2048).
+-define(LAST_ERROR_BYTES, 160).
 
 -define(OPEN_STREAM, ~"@get(el.dataset.boardStream, {retry: 'always', retryInterval: 3000})").
 -define(POST_ACTION,
@@ -529,14 +536,12 @@ last_error(Errors) ->
                     _ ->
                         ~"unknown"
                 end,
-            [~"<span class=\"mono error-msg\">", esc(truncate(Msg, 160)), ~"</span>"]
+            [
+                ~"<span class=\"mono error-msg\">",
+                esc(shigoto_board_text:shortened(Msg, ?LAST_ERROR_BYTES)),
+                ~"</span>"
+            ]
     end.
-
--spec truncate(binary(), pos_integer()) -> binary().
-truncate(Bin, Max) when byte_size(Bin) =< Max ->
-    Bin;
-truncate(Bin, Max) ->
-    <<(binary:part(Bin, 0, Max))/binary, (~"\x{2026}")/binary>>.
 
 %% ---------------------------------------------------------------------------
 %% jobs
@@ -676,8 +681,8 @@ action_button(Cls, Label, P, IdBin, Action, FilterQs) ->
     post_button(Cls, Label, [P, ~"/jobs/", IdBin, ~"/", Action, FilterQs]).
 
 detail_row(Sig, Job) ->
-    Args = fmt_json(maps:get(args, Job, ~"{}")),
-    Meta = fmt_json(maps:get(meta, Job, ~"{}")),
+    Args = shigoto_board_text:cut(fmt_json(maps:get(args, Job, ~"{}")), ?DOCUMENT_BYTES),
+    Meta = shigoto_board_text:cut(fmt_json(maps:get(meta, Job, ~"{}")), ?DOCUMENT_BYTES),
     Errors = format_errors(maps:get(errors, Job, [])),
     [
         ~"<tr class=\"detail-row\" data-show=\"",
@@ -738,7 +743,9 @@ put_back_count(1) -> ~", put back 1 time";
 put_back_count(N) -> [~", put back ", integer_to_binary(N), ~" times"].
 
 error_entry(ErrMap) when is_map(ErrMap) ->
-    Msg = fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))),
+    Msg = shigoto_board_text:cut(
+        fmt(maps:get(~"error", ErrMap, maps:get(error, ErrMap, ~"unknown"))), ?ERROR_BYTES
+    ),
     case put_back(ErrMap) of
         none ->
             Attempt = fmt(maps:get(~"attempt", ErrMap, maps:get(attempt, ErrMap, ~"?"))),

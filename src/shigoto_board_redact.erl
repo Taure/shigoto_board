@@ -30,19 +30,46 @@ Independently of that setting:
 
 Matching is by name, so it is a safety net, not a guarantee: a secret stored
 under an unremarkable key is shown. Use `all` or a hook when that matters.
+
+Whoever decided what is shown, a string in `args` or `meta` is cut to 2048
+bytes, a key to 256, and marked ` ... [N bytes, cut]`; `m:shigoto_board_html`
+cuts error text the same way where it writes it.
+Masking reads a value once from start to end, so its cost follows the size of
+the value.
 """.
 
 -export([job/1]).
 
--type pattern() :: none | {re:mp(), re:mp(), re:mp()}.
+-type names() :: none | {binary:cp(), [binary()]}.
 
 -define(REDACTED, ~"[redacted]").
 -define(ENCRYPTED, ~"[encrypted]").
+-define(SCHEMES, [~"bearer", ~"basic"]).
+-define(VALUE_BYTES, 2048).
+-define(KEY_BYTES, 256).
+-define(QUOTE_RUN, 8).
+-define(SPACE_RUN, 32).
+
+-define(IS_NAME(C),
+    ((C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse
+        (C >= $0 andalso C =< $9) orelse C =:= $_ orelse C =:= $. orelse C =:= $-)
+).
+-define(IS_SPACE(C), (C =:= $\s orelse (C >= $\t andalso C =< $\r))).
+-define(IS_QUOTE(C), (C =:= $\\ orelse C =:= $" orelse C =:= $' orelse C =:= $>)).
+-define(ENDS_BARE(C),
+    (?IS_SPACE(C) orelse C =:= $, orelse C =:= $; orelse C =:= $& orelse C =:= $} orelse
+        C =:= $] orelse C =:= $))
+).
+-define(IS_CREDENTIAL(C),
+    ((C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse
+        (C >= $0 andalso C =< $9) orelse C =:= $. orelse C =:= $_ orelse C =:= $~ orelse
+        C =:= $+ orelse C =:= $/ orelse C =:= $= orelse C =:= $-)
+).
 
 -doc "The job as the board may show it.".
 -spec job(map()) -> map().
 job(Job) ->
-    without_own_keys(without_frames(redacted(Job))).
+    bounded(without_own_keys(without_frames(redacted(Job)))).
 
 -spec redacted(map()) -> map().
 redacted(Job) ->
@@ -159,7 +186,7 @@ put_back(_Error) -> #{}.
 
 -spec masked(map(), [binary()]) -> map().
 masked(Job, Keys) ->
-    Pattern = pattern(Keys),
+    Pattern = names(Keys),
     Errors = [masked_error(Error, Pattern) || Error <- errors(Job)],
     Fields =
         #{
@@ -169,7 +196,7 @@ masked(Job, Keys) ->
     maps:merge(Job, Fields#{errors => Errors}).
 
 %% args and meta arrive as a JSON document (binary) or an already decoded map.
--spec document(term(), [binary()], pattern()) -> term().
+-spec document(term(), [binary()], names()) -> term().
 document(Value, Keys, Pattern) when is_map(Value) ->
     values(Value, Keys, Pattern);
 document(Value, Keys, Pattern) when is_binary(Value) ->
@@ -182,7 +209,7 @@ document(Value, Keys, Pattern) when is_binary(Value) ->
 document(Value, _Keys, _Pattern) ->
     Value.
 
--spec values(term(), [binary()], pattern()) -> term().
+-spec values(term(), [binary()], names()) -> term().
 values(Map, Keys, Pattern) when is_map(Map) ->
     #{Key => entry(Key, Value, Keys, Pattern) || Key := Value <- Map};
 values(List, Keys, Pattern) when is_list(List) ->
@@ -192,7 +219,7 @@ values(Text, _Keys, Pattern) when is_binary(Text) ->
 values(Other, _Keys, _Pattern) ->
     Other.
 
--spec entry(term(), term(), [binary()], pattern()) -> term().
+-spec entry(term(), term(), [binary()], names()) -> term().
 entry(Key, Value, Keys, Pattern) ->
     case sensitive(Key, Keys) of
         true -> ?REDACTED;
@@ -208,7 +235,7 @@ sensitive(Key, Keys) when is_atom(Key) ->
 sensitive(_Key, _Keys) ->
     false.
 
--spec masked_error(term(), pattern()) -> map().
+-spec masked_error(term(), names()) -> map().
 masked_error(Error, Pattern) when is_map(Error) ->
     maps:merge(
         maps:without([error, attempt], Error),
@@ -247,54 +274,241 @@ errors(Job) ->
             []
     end.
 
-%% Free text: credentials in an authorization header, then `name <op> value`
+%% Free text: credentials in an authorization header, and `name <op> value`
 %% for every sensitive name, in JSON, Erlang term and query-string notation.
--spec text(binary(), pattern()) -> binary().
+%%
+%% One pass, forwards. `binary:matches/2` finds where a name or a scheme
+%% starts; from each such place the text is read on to the end of the value,
+%% and what was read is never read again, so the work is linear in the size of
+%% the text whatever it holds:
+%%
+%% - a value is taken by its first bytes (`<<`, `"`, `'`, or a bare word) and
+%%   runs to its closing delimiter, or to the end of the text when there is
+%%   none;
+%% - where no value follows, the rest of the name is skipped, since any name
+%%   inside it would be followed by the same text;
+%% - the quotes and the spaces between a name, its operator and its value are
+%%   read a bounded number of bytes ahead.
+-spec text(binary(), names()) -> binary().
 text(Text, none) ->
     Text;
-text(Text, {Scheme, Named, Paired}) ->
+text(Text, {Starts, Keys}) ->
     try
-        Step1 = replace(Text, Scheme, ~"\\1 [redacted]"),
-        Step2 = replace(Step1, Named, ~"\\1[redacted]"),
-        replace(Step2, Paired, ~"\\1[redacted]")
+        Lower = ascii_lowercase(Text),
+        case binary:matches(Lower, Starts) of
+            [] -> Text;
+            Found -> iolist_to_binary(masked_text(Found, Text, Lower, Keys, 0, 0, []))
+        end
     catch
         _:_ -> ?REDACTED
     end.
 
--spec replace(binary(), re:mp(), binary()) -> binary().
-replace(Text, Pattern, Replacement) ->
-    case re:replace(Text, Pattern, Replacement, [global, {return, binary}]) of
-        Replaced when is_binary(Replaced) -> Replaced
+-spec masked_text(
+    [{non_neg_integer(), non_neg_integer()}],
+    binary(),
+    binary(),
+    [binary()],
+    non_neg_integer(),
+    non_neg_integer(),
+    iolist()
+) -> iolist().
+masked_text([], Text, _Lower, _Keys, Written, _From, Shown) ->
+    [Shown, after_position(Text, Written)];
+masked_text([{Start, _Size} | Found], Text, Lower, Keys, Written, From, Shown) when Start < From ->
+    masked_text(Found, Text, Lower, Keys, Written, From, Shown);
+masked_text([{Start, Size} | Found], Text, Lower, Keys, Written, From, Shown) ->
+    case found(binary:part(Lower, Start, Size), Keys, Text, Start, Start + Size) of
+        {masked, Kept, Mask, End} ->
+            More = [Shown, binary:part(Text, Written, Kept - Written), Mask],
+            masked_text(Found, Text, Lower, Keys, End, End, More);
+        {nothing, Until} when Until > From ->
+            masked_text(Found, Text, Lower, Keys, Written, Until, Shown);
+        {nothing, _Until} ->
+            masked_text(Found, Text, Lower, Keys, Written, From, Shown)
     end.
 
--spec pattern([binary()]) -> pattern().
-pattern([]) ->
-    none;
-pattern(Keys) ->
-    <<"|", Names/binary>> = <<<<"|", (escape(Key))/binary>> || Key <- Keys>>,
-    Name = <<"(?:", Names/binary, ")[A-Za-z0-9_.-]*">>,
-    Quoted = ~"<<\"(?:[^\"\\\\]|\\\\.)*\">>|\"(?:[^\"\\\\]|\\\\.)*\"",
-    Value = <<Quoted/binary, "|<<[^>]*>>|'[^']*'|[^\\s,;&}\\])]+">>,
-    {
-        compiled(~"(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"),
-        compiled(
-            <<"(?i)(", Name/binary, "[\\\\\"'>]*\\s*(?:=>|:=|=|:)\\s*)(?:", Value/binary, ")">>
-        ),
-        compiled(<<"(?i)(", Name/binary, "[\\\\\"'>]*\\s*,\\s*)(?:", Quoted/binary, ")">>)
-    }.
+-type found() ::
+    {masked, Kept :: non_neg_integer(), Mask :: binary(), End :: non_neg_integer()}
+    | {nothing, Until :: non_neg_integer()}.
 
--spec compiled(binary()) -> re:mp().
-compiled(Regex) ->
-    {ok, Pattern} = re:compile(Regex),
-    Pattern.
+-spec found(binary(), [binary()], binary(), non_neg_integer(), non_neg_integer()) -> found().
+found(Word, Keys, Text, Start, End) ->
+    Named =
+        case lists:member(Word, Keys) of
+            true -> named(Text, End);
+            false -> {nothing, Start}
+        end,
+    case {Named, lists:member(Word, ?SCHEMES)} of
+        {{nothing, _Until}, true} -> scheme(Text, Start, End, Named);
+        _ -> Named
+    end.
 
--spec escape(binary()) -> binary().
-escape(Key) ->
-    <<<<(escape_byte(Byte))/binary>> || <<Byte>> <= Key>>.
+%% `Name <quotes> <op> Value`, from the end of the part of the name that matched.
+-spec named(binary(), non_neg_integer()) -> found().
+named(Text, MatchEnd) ->
+    NameEnd = MatchEnd + name_run(after_position(Text, MatchEnd), 0),
+    QuotesEnd = NameEnd + quote_run(after_position(Text, NameEnd), 0),
+    OperatorAt = QuotesEnd + space_run(after_position(Text, QuotesEnd), 0),
+    case operator(after_position(Text, OperatorAt)) of
+        {Kind, Width} ->
+            ValueAt = OperatorAt + Width + space_run(after_position(Text, OperatorAt + Width), 0),
+            case value(Kind, after_position(Text, ValueAt)) of
+                {Size, Mask} -> {masked, ValueAt, Mask, ValueAt + Size};
+                none -> {nothing, NameEnd}
+            end;
+        none ->
+            {nothing, NameEnd}
+    end.
 
--spec escape_byte(byte()) -> binary().
-escape_byte(Byte) when Byte >= $a, Byte =< $z; Byte >= $0, Byte =< $9; Byte =:= $_ -> <<Byte>>;
-escape_byte(Byte) -> <<"\\x", (binary:encode_hex(<<Byte>>))/binary>>.
+%% `Bearer <credential>` and `Basic <credential>`, as a word of their own.
+-spec scheme(binary(), non_neg_integer(), non_neg_integer(), found()) -> found().
+scheme(Text, Start, End, Otherwise) ->
+    case starts_a_word(Text, Start) andalso credential(after_position(Text, End)) of
+        Size when is_integer(Size) ->
+            {masked, End, <<" ", (?REDACTED)/binary>>, End + Size};
+        _ ->
+            Otherwise
+    end.
+
+-spec starts_a_word(binary(), non_neg_integer()) -> boolean().
+starts_a_word(_Text, 0) ->
+    true;
+starts_a_word(Text, Start) ->
+    case binary:at(Text, Start - 1) of
+        C when ?IS_NAME(C), C =/= $., C =/= $- -> false;
+        _ -> true
+    end.
+
+%% Size of the spaces and the credential after a scheme, when both are there.
+-spec credential(binary()) -> pos_integer() | none.
+credential(Rest) ->
+    Spaces = space_run(Rest, 0),
+    case Spaces > 0 andalso credential_run(after_position(Rest, Spaces), 0) of
+        Size when is_integer(Size), Size > 0 -> Spaces + Size;
+        _ -> none
+    end.
+
+-spec operator(binary()) -> {assigned | listed, 1..2} | none.
+operator(<<$=, $>, _/binary>>) -> {assigned, 2};
+operator(<<$:, $=, _/binary>>) -> {assigned, 2};
+operator(<<$=, _/binary>>) -> {assigned, 1};
+operator(<<$:, _/binary>>) -> {assigned, 1};
+operator(<<$,, _/binary>>) -> {listed, 1};
+operator(_) -> none.
+
+%% After `,` only a quoted string is a value: `{password,"..."}` is, the
+%% second word of `{invalid_token,expired}` is not.
+-spec value(assigned | listed, binary()) -> {pos_integer(), binary()} | none.
+value(_Kind, <<$<, $<, $", Rest/binary>>) ->
+    Quoted = 3 + quoted(Rest, 0),
+    {Quoted + binary_end(after_position(Rest, Quoted - 3), 0), ?REDACTED};
+value(_Kind, <<$", Rest/binary>>) ->
+    {1 + quoted(Rest, 0), ?REDACTED};
+value(assigned, <<$<, $<, Rest/binary>>) ->
+    {2 + binary_end(Rest, 0), ?REDACTED};
+value(assigned, <<$', Rest/binary>>) ->
+    {1 + single_quoted(Rest, 0), ?REDACTED};
+value(assigned, Rest) ->
+    case bare_run(Rest, 0) of
+        0 ->
+            none;
+        Size ->
+            Word = ascii_lowercase(binary:part(Rest, 0, Size)),
+            case lists:member(Word, ?SCHEMES) andalso credential(after_position(Rest, Size)) of
+                More when is_integer(More) ->
+                    {Size + More, <<(?REDACTED)/binary, " ", (?REDACTED)/binary>>};
+                _ ->
+                    {Size, ?REDACTED}
+            end
+    end;
+value(listed, _Rest) ->
+    none.
+
+-spec after_position(binary(), non_neg_integer()) -> binary().
+after_position(Text, Position) when Position >= byte_size(Text) -> <<>>;
+after_position(Text, Position) -> binary:part(Text, Position, byte_size(Text) - Position).
+
+-spec name_run(binary(), non_neg_integer()) -> non_neg_integer().
+name_run(<<C, Rest/binary>>, Size) when ?IS_NAME(C) -> name_run(Rest, Size + 1);
+name_run(_Rest, Size) -> Size.
+
+-spec quote_run(binary(), non_neg_integer()) -> non_neg_integer().
+quote_run(<<C, Rest/binary>>, Size) when ?IS_QUOTE(C), Size < ?QUOTE_RUN ->
+    quote_run(Rest, Size + 1);
+quote_run(_Rest, Size) ->
+    Size.
+
+-spec space_run(binary(), non_neg_integer()) -> non_neg_integer().
+space_run(<<C, Rest/binary>>, Size) when ?IS_SPACE(C), Size < ?SPACE_RUN ->
+    space_run(Rest, Size + 1);
+space_run(_Rest, Size) ->
+    Size.
+
+-spec credential_run(binary(), non_neg_integer()) -> non_neg_integer().
+credential_run(<<C, Rest/binary>>, Size) when ?IS_CREDENTIAL(C) -> credential_run(Rest, Size + 1);
+credential_run(_Rest, Size) -> Size.
+
+-spec bare_run(binary(), non_neg_integer()) -> non_neg_integer().
+bare_run(<<C, _/binary>>, Size) when ?ENDS_BARE(C) -> Size;
+bare_run(<<_, Rest/binary>>, Size) -> bare_run(Rest, Size + 1);
+bare_run(<<>>, Size) -> Size.
+
+%% Up to and with the closing quote; `\` takes the byte after it along.
+-spec quoted(binary(), non_neg_integer()) -> non_neg_integer().
+quoted(<<$\\, _, Rest/binary>>, Size) -> quoted(Rest, Size + 2);
+quoted(<<$", _/binary>>, Size) -> Size + 1;
+quoted(<<_, Rest/binary>>, Size) -> quoted(Rest, Size + 1);
+quoted(<<>>, Size) -> Size.
+
+-spec single_quoted(binary(), non_neg_integer()) -> non_neg_integer().
+single_quoted(<<$', _/binary>>, Size) -> Size + 1;
+single_quoted(<<_, Rest/binary>>, Size) -> single_quoted(Rest, Size + 1);
+single_quoted(<<>>, Size) -> Size.
+
+-spec binary_end(binary(), non_neg_integer()) -> non_neg_integer().
+binary_end(<<$>, $>, _/binary>>, Size) -> Size + 2;
+binary_end(<<_, Rest/binary>>, Size) -> binary_end(Rest, Size + 1);
+binary_end(<<>>, Size) -> Size.
+
+-spec names([binary()]) -> names().
+names([]) -> none;
+names(Keys) -> {binary:compile_pattern(Keys ++ ?SCHEMES), Keys}.
+
+%% A page shows a bounded part of any one value, whoever decided what is shown.
+-spec bounded(map()) -> map().
+bounded(Job) ->
+    maps:merge(
+        Job,
+        #{Field => bounded_document(Value) || Field := Value <- maps:with([args, meta], Job)}
+    ).
+
+-spec bounded_document(term()) -> term().
+bounded_document(Text) when is_binary(Text) ->
+    try json:decode(Text) of
+        Decoded ->
+            case bounded_value(Decoded) of
+                Decoded -> Text;
+                Cut -> iolist_to_binary(json:encode(Cut, fun json:encode_value/2))
+            end
+    catch
+        _:_ -> shigoto_board_text:cut(Text, ?VALUE_BYTES)
+    end;
+bounded_document(Value) ->
+    bounded_value(Value).
+
+-spec bounded_value(term()) -> term().
+bounded_value(Map) when is_map(Map) ->
+    #{bounded_key(Key) => bounded_value(Value) || Key := Value <- Map};
+bounded_value(List) when is_list(List) ->
+    [bounded_value(Value) || Value <- List];
+bounded_value(Text) when is_binary(Text) ->
+    shigoto_board_text:cut(Text, ?VALUE_BYTES);
+bounded_value(Other) ->
+    Other.
+
+-spec bounded_key(term()) -> term().
+bounded_key(Key) when is_binary(Key) -> shigoto_board_text:cut(Key, ?KEY_BYTES);
+bounded_key(Key) -> Key.
 
 -spec ascii_lowercase(binary()) -> binary().
 ascii_lowercase(Bin) ->
