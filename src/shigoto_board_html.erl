@@ -1074,8 +1074,10 @@ time_ago(Timestamp, Now) ->
 %% the offset it names: `Z`, `+02:00`, the `+00` PostgreSQL prints, or none,
 %% which is UTC as a tuple is.
 -spec system_seconds(term()) -> integer().
-system_seconds({{_, _, _}, {_, _, _}} = DateTime) ->
-    calendar:datetime_to_gregorian_seconds(DateTime) - ?EPOCH_SECONDS;
+system_seconds({{Y, Mo, D}, {H, Mi, S}}) when
+    is_integer(Y), is_integer(Mo), is_integer(D), is_integer(H), is_integer(Mi), is_integer(S)
+->
+    calendar:datetime_to_gregorian_seconds({{Y, Mo, D}, {H, Mi, S}}) - ?EPOCH_SECONDS;
 system_seconds(Text) when is_binary(Text), byte_size(Text) =< ?TIME_BYTES ->
     Time = binary_to_list(Text),
     first_read([Time, Time ++ ":00", Time ++ "Z"]).
