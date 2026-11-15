@@ -186,10 +186,15 @@ is_host(Host) ->
                 C =:= $- orelse C =:= $: orelse C =:= $[ orelse C =:= $]
         >> =:= Host.
 
+-doc """
+The path the board is mounted under, without a trailing `/`. Default
+`/shigoto`.
+""".
 -spec prefix() -> binary().
 prefix() ->
     to_bin(application:get_env(shigoto_board, prefix, ~"/shigoto")).
 
+-doc "How often a live stream sends its page again, in milliseconds. Default 2000.".
 -spec refresh_ms() -> pos_integer().
 refresh_ms() ->
     case application:get_env(shigoto_board, refresh_ms, 2000) of
