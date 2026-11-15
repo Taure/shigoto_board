@@ -459,9 +459,9 @@ one-shot Datastar patch.
 
 Nova must be v0.17.0 or later; the board pins v0.18.3.
 
-Nova v0.18.3 asks for cowboy 2.18.0. The board names cowboy 2.21.0 and cowlib
-2.22.0 itself, the first pair without known advisories, and its lock has ranch
-2.4.0. A host's own top-level deps decide what it runs, so a host that also
+Nova v0.18.3 asks for cowboy 2.18.0. The board asks for cowboy 2.21 and cowlib
+2.22 or later within 2.x itself (`~> 2.21`, `~> 2.22`), the first pair without
+known advisories; its lock has cowboy 2.21.0, cowlib 2.22.0 and ranch 2.4.0. A host's own top-level deps decide what it runs, so a host that also
 depends on Nova directly should name them too:
 
 ```erlang

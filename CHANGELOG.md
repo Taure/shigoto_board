@@ -120,9 +120,9 @@ Configuration
 
 Dependencies
 
-- Nova is pinned to v0.18.3 (v0.17.0 or later is needed). The board names
-  cowboy 2.21.0 and cowlib 2.22.0 itself; a host that also depends on Nova
-  should name them too and check `rebar3 tree`. (How it works)
+- Nova is pinned to v0.18.3 (v0.17.0 or later is needed). The board asks for
+  cowboy `~> 2.21` and cowlib `~> 2.22` itself; a host that also depends on
+  Nova should name them too and check `rebar3 tree`. (How it works)
 - The board needs Shigoto A.B.C or later.
 
 Logs
