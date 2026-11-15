@@ -2,9 +2,17 @@
 
 -moduledoc """
 Configuration of the board, read from the `shigoto_board` application env.
+
+An option that is not set takes its default. One that is set to a value the
+board cannot use is refused when the application starts and when Nova builds
+the board's routes (`check_options/0`), so a mistake in `sys.config` stops the
+node from starting instead of quietly running with a default. The functions
+that read an option still answer its default for an unusable value: the env
+can be changed while the node runs.
 """.
 
 -export([
+    check_options/0,
     prefix/0,
     refresh_ms/0,
     max_streams/0,
@@ -50,7 +58,131 @@ Configuration of the board, read from the `shigoto_board` application env.
     | {invalid_auth, term()}
     | {auth_callback_not_exported, {module(), atom(), 1}}.
 
--export_type([auth/0, auth_error/0]).
+-type option_error() :: {invalid_option, Option :: atom(), Expected :: binary()}.
+
+-export_type([auth/0, auth_error/0, option_error/0]).
+
+-define(OPTIONS, [
+    prefix,
+    refresh_ms,
+    max_streams,
+    max_streams_per_client,
+    max_page,
+    stream_lifetime_ms,
+    redact,
+    redrive_all_max,
+    confirm_secret,
+    trusted_origins
+]).
+-define(MAX_PAGE, 100000).
+-define(MAX_REDRIVE_ALL, 1000).
+-define(SECRET_BYTES, 32).
+
+-doc """
+Whether every option that is set can be used. The error names the first one
+that cannot and says what it takes, not what it was set to: an option can
+hold a secret. `auth` is checked by `auth/0`.
+""".
+-spec check_options() -> ok | {error, option_error()}.
+check_options() ->
+    first_unusable(?OPTIONS).
+
+-spec first_unusable([atom()]) -> ok | {error, option_error()}.
+first_unusable([Option | Options]) ->
+    case application:get_env(shigoto_board, Option) of
+        undefined ->
+            first_unusable(Options);
+        {ok, Value} ->
+            case is_usable(Option, Value) of
+                true -> first_unusable(Options);
+                false -> {error, {invalid_option, Option, expected(Option)}}
+            end
+    end;
+first_unusable([]) ->
+    ok.
+
+-spec is_usable(atom(), term()) -> boolean().
+is_usable(prefix, Prefix) when is_binary(Prefix) ->
+    is_prefix(Prefix);
+is_usable(prefix, Prefix) when is_list(Prefix) ->
+    [C || C <- Prefix, not (is_integer(C) andalso C >= 0 andalso C =< 255)] =:= [] andalso
+        is_prefix(to_bin(Prefix));
+is_usable(refresh_ms, Value) ->
+    is_integer(Value) andalso Value > 0;
+is_usable(max_streams, Value) ->
+    is_integer(Value) andalso Value >= 0;
+is_usable(max_streams_per_client, Value) ->
+    is_integer(Value) andalso Value >= 0;
+is_usable(max_page, Value) ->
+    is_integer(Value) andalso Value >= 1 andalso Value =< ?MAX_PAGE;
+is_usable(stream_lifetime_ms, Value) ->
+    is_integer(Value) andalso Value > 0;
+is_usable(redact, all) ->
+    true;
+is_usable(redact, {Module, Function}) when is_atom(Module), is_atom(Function) ->
+    code:ensure_loaded(Module) =:= {module, Module} andalso
+        erlang:function_exported(Module, Function, 1);
+is_usable(redact, Names) when is_list(Names) ->
+    [Name || Name <- Names, not (is_atom(Name) orelse (is_binary(Name) andalso Name =/= ~""))] =:=
+        [];
+is_usable(redrive_all_max, Value) ->
+    is_integer(Value) andalso Value >= 1 andalso Value =< ?MAX_REDRIVE_ALL;
+is_usable(confirm_secret, Secret) ->
+    is_binary(Secret) andalso byte_size(Secret) >= ?SECRET_BYTES;
+is_usable(trusted_origins, Origins) when is_list(Origins) ->
+    [Origin || Origin <- Origins, not is_origin(Origin)] =:= [];
+is_usable(_Option, _Value) ->
+    false.
+
+-spec expected(atom()) -> binary().
+expected(prefix) ->
+    ~"a binary or a string that is empty, or starts with / and does not end with /";
+expected(refresh_ms) ->
+    ~"an integer above 0";
+expected(max_streams) ->
+    ~"an integer of 0 or more";
+expected(max_streams_per_client) ->
+    ~"an integer of 0 or more";
+expected(max_page) ->
+    ~"an integer from 1 to 100000";
+expected(stream_lifetime_ms) ->
+    ~"an integer above 0";
+expected(redact) ->
+    ~"a list of atoms or binaries, the atom all, or {Module, Function} exported with one argument";
+expected(redrive_all_max) ->
+    ~"an integer from 1 to 1000";
+expected(confirm_secret) ->
+    ~"a binary of at least 32 bytes";
+expected(trusted_origins) ->
+    ~"a list of binaries, each an origin as a browser sends it, such as <<\"https://ops.example.com\">>";
+expected(_Option) ->
+    ~"a value the board can use".
+
+-spec is_prefix(binary()) -> boolean().
+is_prefix(~"") ->
+    true;
+is_prefix(<<$/, _/binary>> = Prefix) ->
+    binary:last(Prefix) =/= $/ andalso <<<<C>> || <<C>> <= Prefix, C > $\s, C =/= 127>> =:= Prefix;
+is_prefix(_Prefix) ->
+    false.
+
+%% An origin is compared with the `Origin` header byte for byte, so it is
+%% the scheme and the host in lower case, with the port when it is not the
+%% scheme's own, and nothing after that.
+-spec is_origin(term()) -> boolean().
+is_origin(<<"https://", Host/binary>>) -> is_host(Host);
+is_origin(<<"http://", Host/binary>>) -> is_host(Host);
+is_origin(_Origin) -> false.
+
+-spec is_host(binary()) -> boolean().
+is_host(Host) ->
+    Host =/= ~"" andalso
+        <<
+            <<C>>
+         || <<C>> <= Host,
+            (C >= $a andalso C =< $z) orelse (C >= $0 andalso C =< $9) orelse C =:= $. orelse
+                C =:= $- orelse C =:= $: orelse C =:= $[ orelse C =:= $]
+        >> =:= Host.
 
 -spec prefix() -> binary().
 prefix() ->
@@ -90,7 +222,7 @@ is 10000 jobs deep.
 -spec max_page() -> pos_integer().
 max_page() ->
     case application:get_env(shigoto_board, max_page, 400) of
-        N when is_integer(N), N >= 1, N =< 100000 -> N;
+        N when is_integer(N), N >= 1, N =< ?MAX_PAGE -> N;
         _ -> 400
     end.
 
@@ -139,7 +271,7 @@ Default 100, at most 1000.
 -spec redrive_all_max() -> pos_integer().
 redrive_all_max() ->
     case application:get_env(shigoto_board, redrive_all_max, 100) of
-        N when is_integer(N), N >= 1, N =< 1000 -> N;
+        N when is_integer(N), N >= 1, N =< ?MAX_REDRIVE_ALL -> N;
         _ -> 100
     end.
 
@@ -151,14 +283,14 @@ random bytes kept for as long as the node runs.
 -spec confirm_secret() -> binary().
 confirm_secret() ->
     case application:get_env(shigoto_board, confirm_secret) of
-        {ok, Secret} when is_binary(Secret), byte_size(Secret) >= 32 ->
+        {ok, Secret} when is_binary(Secret), byte_size(Secret) >= ?SECRET_BYTES ->
             Secret;
         _ ->
             case persistent_term:get(?CONFIRM_SECRET, undefined) of
                 Secret when is_binary(Secret) ->
                     Secret;
                 _ ->
-                    Secret = crypto:strong_rand_bytes(32),
+                    Secret = crypto:strong_rand_bytes(?SECRET_BYTES),
                     ok = persistent_term:put(?CONFIRM_SECRET, Secret),
                     Secret
             end
