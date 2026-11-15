@@ -427,6 +427,24 @@ runs_are_shown_with_what_is_left_test_() ->
             end}
         ].
 
+a_time_that_cannot_be_read_is_a_dash_test_() ->
+    [
+        {Name, fun() ->
+            B = render(
+                shigoto_board_html:jobs_html([#{id => 7, inserted_at => Inserted}], filters())
+            ),
+            ?assert(has(B, ~"<td class=\"text-dim\">-</td>")),
+            ?assertNot(has(B, ~" ago")),
+            ?assertNot(has(B, ~"just now"))
+        end}
+     || {Name, Inserted} <- [
+            {"a word", ~"soon"},
+            {"a number", 42},
+            {"half a time", ~"2026-07-04 10"},
+            {"none", null}
+        ]
+    ].
+
 put_back_entries() ->
     [
         #{~"attempt" => 1, ~"error" => ~"error:boom", ~"at" => ~"2026-07-04T10:00:00Z"},

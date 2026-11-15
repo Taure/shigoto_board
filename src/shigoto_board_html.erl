@@ -1085,10 +1085,10 @@ to_datetime(Bin) when is_binary(Bin) ->
             [H, Mi | Rest] = binary:split(strip_tz(TimeBin), ~":", [global]),
             {{Y, Mo, D}, {binary_to_integer(H), binary_to_integer(Mi), secs(Rest)}};
         _ ->
-            erlang:universaltime()
+            error(badarg)
     end;
 to_datetime(_) ->
-    erlang:universaltime().
+    error(badarg).
 
 -spec strip_tz(binary()) -> binary().
 strip_tz(Bin) ->
