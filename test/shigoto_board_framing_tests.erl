@@ -53,6 +53,23 @@ a_view_is_one_whole_event(Page, Text) ->
         {Page, Text, received(Frame)}
     ).
 
+line_breaks_in_a_value_test_() ->
+    {setup, fun start/0, fun stop/1, fun(_) ->
+        {"a value with CR, CRLF and LF is data of one event and keeps its line breaks", fun() ->
+            rows_hold(~"a\rb\r\nc\nd"),
+            Viewer = viewer({workers, undefined, operator}),
+            ?POLLER ! tick,
+            Frame = frame_from(Viewer),
+            exit(Viewer, kill),
+            ?assertMatch([#{type := ?ELEMENTS, id := ~"", retry := undefined}], received(Frame)),
+            [#{fields := Fields}] = received(Frame),
+            ?assertEqual([~"elements", ~"mode", ~"selector"], lists:sort(maps:keys(Fields))),
+            ?assertMatch(
+                {_, _}, binary:match(maps:get(~"elements", Fields), ~"a&#13;b&#13;&#10;c&#10;d")
+            )
+        end}
+    end}.
+
 %% ---------------------------------------------------------------------------
 %% the response to an action
 %% ---------------------------------------------------------------------------
