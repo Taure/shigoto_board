@@ -1,10 +1,13 @@
 -module(shigoto_board_test_server).
 -moduledoc """
 Boots a real Nova listener with the board mounted into a minimal host app, so
-tests can send raw HTTP over a socket. Shigoto itself is mocked: no database.
+tests can send raw HTTP over a socket. `start/1` mocks Shigoto: no database.
+`start/2` with `real` leaves Shigoto as the caller started it.
 """.
 
--export([start/1, stop/1, request/2, request/3, open/2, read/2, status/1, header/2, body/1]).
+-export([
+    start/1, start/2, stop/1, request/2, request/3, open/2, read/2, status/1, header/2, body/1
+]).
 
 -define(HOST_APP, shigoto_board_test_host).
 -define(MOCKED, [shigoto, shigoto_config, shigoto_dashboard]).
@@ -12,8 +15,18 @@ tests can send raw HTTP over a socket. Shigoto itself is mocked: no database.
 -type response() :: {pos_integer(), [{binary(), binary()}], binary()}.
 -export_type([response/0]).
 
--spec start([{atom(), term()}]) -> #{port := inet:port_number(), env := [atom()], level := term()}.
+-export_type([server/0]).
+
+-type server() :: #{
+    port := inet:port_number(), env := [atom()], level := term(), shigoto := mocked | real
+}.
+
+-spec start([{atom(), term()}]) -> server().
 start(BoardEnv) ->
+    start(BoardEnv, mocked).
+
+-spec start([{atom(), term()}], mocked | real) -> server().
+start(BoardEnv, Shigoto) ->
     #{level := Level} = logger:get_primary_config(),
     ok = logger:set_primary_config(level, critical),
     Port = free_port(),
@@ -22,8 +35,10 @@ start(BoardEnv) ->
     application:set_env(nova, bootstrap_application, ?HOST_APP),
     application:set_env(nova, cowboy_configuration, #{port => Port, ip => {127, 0, 0, 1}}),
     application:set_env(?HOST_APP, nova_apps, [shigoto_board]),
-    mock_shigoto(),
-    State = #{port => Port, env => [Key || {Key, _} <- BoardEnv], level => Level},
+    _ = [mock_shigoto() || Shigoto =:= mocked],
+    State = #{
+        port => Port, env => [Key || {Key, _} <- BoardEnv], level => Level, shigoto => Shigoto
+    },
     case application:ensure_all_started(nova) of
         {ok, _} ->
             {ok, Sup} = shigoto_board_sup:start_link(),
@@ -36,7 +51,7 @@ start(BoardEnv) ->
     end.
 
 -spec stop(map()) -> ok.
-stop(#{env := Keys, level := Level}) ->
+stop(#{env := Keys, level := Level, shigoto := Shigoto}) ->
     stop_board_supervisor(),
     _ = application:stop(nova),
     _ = application:stop(cowboy),
@@ -46,7 +61,7 @@ stop(#{env := Keys, level := Level}) ->
     %% be served by the routes of an earlier one.
     _ = persistent_term:erase(nova_dispatch),
     _ = persistent_term:erase(nova_apps),
-    meck:unload(?MOCKED),
+    _ = [meck:unload(?MOCKED) || Shigoto =:= mocked],
     [application:unset_env(shigoto_board, Key) || Key <- Keys],
     application:unset_env(nova, bootstrap_application),
     application:unset_env(nova, cowboy_configuration),

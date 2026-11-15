@@ -323,3 +323,21 @@ depends on Nova directly should name them too:
 ```
 
 and check with `rebar3 tree` that it gets cowboy 2.21.0 or later.
+
+## Tests
+
+`rebar3 eunit` needs nothing else: Shigoto is mocked.
+
+`rebar3 ct` runs the board over HTTP against Shigoto on PostgreSQL, every
+page, every live stream and every action, and with an encryption key set
+checks that nothing Shigoto encrypts reaches a page, a stream or the answer to
+an action. It needs the database of `docker-compose.yml`:
+
+```sh
+docker compose up -d --wait
+rebar3 ct
+docker compose down
+```
+
+The database listens on port 5562; set `SHIGOTO_BOARD_TEST_DB_PORT` for both
+commands to use another.

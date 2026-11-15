@@ -1,0 +1,18 @@
+# The database of test/shigoto_board_db_SUITE.erl:
+# `docker compose up -d --wait`, `rebar3 ct`, `docker compose down`.
+services:
+  postgres:
+    image: postgres:16
+    ports:
+      - "${SHIGOTO_BOARD_TEST_DB_PORT:-5562}:5432"
+    environment:
+      POSTGRES_DB: shigoto_test
+      POSTGRES_PASSWORD: root
+      PGDATA: /var/lib/postgresql/pgdata
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "shigoto_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
