@@ -421,3 +421,13 @@ docker compose down
 
 The database listens on port 5562; set `SHIGOTO_BOARD_TEST_DB_PORT` for both
 commands to use another.
+
+## Licence
+
+shigoto_board is licensed under Apache-2.0, see [LICENSE](LICENSE).
+
+It ships one file that is not its own: `priv/static/assets/js/datastar.js` is
+[Datastar](https://github.com/starfederation/datastar) v1.0.0, Copyright ©
+Star Federation, under the MIT License. The notice is beside it, in
+`priv/static/assets/js/datastar.js.LICENSE`, and travels with the package. The
+board serves the script itself and loads nothing from another host.

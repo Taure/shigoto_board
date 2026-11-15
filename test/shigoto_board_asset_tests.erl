@@ -55,6 +55,30 @@ assets_resolve_inside_priv_test() ->
         ]
     ].
 
+%% The script is someone else's work under its own licence, which travels
+%% with it: the notice names the version the script itself names.
+the_bundled_script_has_its_licence_beside_it_test() ->
+    _ = application:load(shigoto_board),
+    {ok, <<"// Datastar ", Script/binary>>} = file:read_file(script_file("datastar.js")),
+    [Version, _Code] = binary:split(Script, ~"\n"),
+    ?assertEqual(~"v1.0.0", Version),
+    {ok, Notice} = file:read_file(script_file("datastar.js.LICENSE")),
+    [
+        ?assertNotEqual({Text, nomatch}, {Text, binary:match(Notice, Text)})
+     || Text <- [
+            <<"Datastar ", Version/binary>>,
+            ~"MIT License",
+            ~"Copyright © Star Federation",
+            ~"Permission is hereby granted, free of charge",
+            ~"THE SOFTWARE IS PROVIDED \"AS IS\""
+        ]
+    ].
+
+script_file(Name) ->
+    case code:priv_dir(shigoto_board) of
+        Priv when is_list(Priv) -> filename:join([Priv, "static/assets/js", Name])
+    end.
+
 escapes_are_not_found(Server, Path) ->
     Response = ?SERVER:request(Server, [~"GET ", Path, ~" HTTP/1.1"]),
     ?assertEqual({Path, 404}, {Path, ?SERVER:status(Response)}),
@@ -63,6 +87,7 @@ escapes_are_not_found(Server, Path) ->
 
 escape_attempts() ->
     [
+        ~"/shigoto/assets/js/datastar.js.LICENSE",
         ~"/shigoto/assets/../../../rebar.config",
         ~"/shigoto/assets/js/../../../../rebar.config",
         ~"/shigoto/assets/css/../../../../../rebar.config",
