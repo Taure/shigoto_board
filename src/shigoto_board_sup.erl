@@ -11,6 +11,7 @@ start_link() ->
 
 -spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init([]) ->
+    ok = shigoto_board_confirm:new_table(),
     Poller = #{
         id => shigoto_board_poller,
         start => {shigoto_board_poller, start_link, []}

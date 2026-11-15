@@ -67,8 +67,9 @@ action_test_() ->
         ]
     end}.
 
-an_action_answers_its_two_events(Action, Req, Text) ->
+an_action_answers_its_two_events(Action, Req0, Text) ->
     rows_hold(Text),
+    Req = confirmed(Action, Req0),
     {status, 200, _Headers, Body} = ?ACTIONS:Action(Req),
     ?assertEqual({Action, Text, nomatch}, {Action, Text, binary:match(Body, ~"\r")}),
     ?assertMatch(
@@ -86,7 +87,9 @@ an_action_answers_its_two_events(Action, Req, Text) ->
     [#{fields := #{~"elements" := NoticeHtml}}, #{fields := Page}] = received(Body),
     ?assertEqual(3, map_size(Page)),
     ?assertMatch(
-        <<"<div id=\"notice\"><div class=\"alert alert-red\">Could not ", _/binary>>, NoticeHtml
+        <<"<div id=\"notice\"><div class=\"alert alert-red\">", Did:10/binary, _/binary>> when
+            Did =:= ~"Could not " orelse (Action =:= redrive_all andalso Did =:= ~"Redrove 0 "),
+        NoticeHtml
     ),
     ?assertEqual(nomatch, binary:match(NoticeHtml, ~"\n")).
 
@@ -97,11 +100,18 @@ actions() ->
         {retry, action_req(#{~"id" => ~"42"})},
         {cancel, action_req(#{~"id" => ~"7"})},
         {redrive, action_req(#{~"id" => ~"11"})},
-        {redrive_all, confirmed(action_req(#{}))}
+        {redrive_all, action_req(#{})}
     ].
 
-confirmed(Req) ->
-    Req#{qs := shigoto_board_confirm:issue(Req, #{through => 1000, count => 100})}.
+%% "Redrive all" acts on the confirmation its question hands out, once.
+confirmed(redrive_all, Req) ->
+    {status, 200, _Headers, Asked} = ?ACTIONS:redrive_all(Req#{qs := ~""}),
+    {match, [<<Url/binary>>]} = re:run(Asked, ~"data-board-action=\"[^\"?]*\\?([^\"]*)\"", [
+        {capture, [1], binary}
+    ]),
+    Req#{qs := binary:replace(Url, ~"&amp;", ~"&", [global])};
+confirmed(_Action, Req) ->
+    Req.
 
 a_question_is_two_whole_events_test_() ->
     {setup, fun start/0, fun stop/1, fun(_) ->
@@ -268,12 +278,14 @@ start() ->
     meck:expect(shigoto_dashboard, batch_stats, fun() -> {ok, [batch(text())]} end),
     meck:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [job(text(), ~"executing")]} end),
     meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, jobs(text())} end),
+    ok = shigoto_board_confirm:new_table(),
     {ok, Poller} = ?POLLER:start_link(),
     true = unlink(Poller),
     {Poller, Level}.
 
 stop({Poller, Level}) ->
     ok = gen_server:stop(Poller),
+    true = ets:delete(shigoto_board_confirm),
     meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
     [
         application:unset_env(shigoto_board, Key)

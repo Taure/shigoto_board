@@ -27,6 +27,8 @@ listens on port 5562, or on `SHIGOTO_BOARD_TEST_DB_PORT`.
     a_job_is_cancelled_and_retried/1,
     a_discarded_job_is_redriven/1,
     redrive_all_is_asked_then_done/1,
+    a_confirmation_redrives_its_jobs_once/1,
+    a_job_discarded_among_those_asked_about_refuses_the_confirmation/1,
     what_shigoto_does_not_do_changes_nothing/1,
     a_database_that_is_gone_is_said_on_the_page/1,
     nothing_shigoto_encrypts_is_shown/1
@@ -69,6 +71,8 @@ groups() ->
             a_job_is_cancelled_and_retried,
             a_discarded_job_is_redriven,
             redrive_all_is_asked_then_done,
+            a_confirmation_redrives_its_jobs_once,
+            a_job_discarded_among_those_asked_about_refuses_the_confirmation,
             what_shigoto_does_not_do_changes_nothing,
             a_database_that_is_gone_is_said_on_the_page
         ]},
@@ -224,17 +228,45 @@ redrive_all_is_asked_then_done(Config) ->
     Ids = [discarded(#{~"do" => ~"ok"}) || _ <- [1, 2, 3]],
     Kept = parked(#{~"do" => ~"ok"}),
     Asked = acted(Server, ~"/shigoto/dlq/redrive-all"),
+    ?assert(has(Asked, ~"Redrive 3 discarded jobs?")),
     ?assertEqual([~"discarded", ~"discarded", ~"discarded"], [state(Id) || Id <- Ids]),
-    {match, [<<Escaped/binary>>]} = re:run(
-        Asked, ~"data-board-action=\"(/shigoto/dlq/redrive-all\\?confirm=[^\"]*)\"", [
-            {capture, [1], binary}
-        ]
-    ),
-    Done = acted(Server, binary:replace(Escaped, ~"&amp;", ~"&", [global])),
+    Done = acted(Server, confirmation(Asked)),
     [ok = await(Id, [~"completed"]) || Id <- Ids],
-    ?assert(has(Done, ~"3")),
-    ?assertNot(has(Done, ~"Could not")),
+    ?assert(has(Done, ~"Redrove 3 discarded jobs.")),
     ?assertEqual(~"available", state(Kept)).
+
+a_confirmation_redrives_its_jobs_once(Config) ->
+    Server = server(Config),
+    Ids = [discarded(#{~"do" => ~"ok"}) || _ <- [1, 2, 3]],
+    Confirmation = confirmation(acted(Server, ~"/shigoto/dlq/redrive-all")),
+    Newer = discarded(#{~"do" => ~"ok"}),
+    ?assert(has(acted(Server, Confirmation), ~"Redrove 3 discarded jobs.")),
+    [ok = await(Id, [~"completed"]) || Id <- Ids],
+    ?assertEqual(~"discarded", state(Newer)),
+    [discard(Id) || Id <- Ids],
+    ?assert(has(acted(Server, Confirmation), ~"That confirmation was already used.")),
+    %% What a node that has not seen the confirmation makes of it.
+    true = ets:delete_all_objects(shigoto_board_confirm),
+    ?assert(has(acted(Server, Confirmation), ~"Nothing was redriven: the discarded jobs are not")),
+    ?assertEqual(
+        [~"discarded", ~"discarded", ~"discarded", ~"discarded"],
+        [state(Id) || Id <- [Newer | Ids]]
+    ).
+
+a_job_discarded_among_those_asked_about_refuses_the_confirmation(Config) ->
+    Server = server(Config),
+    First = discarded(#{~"do" => ~"ok"}),
+    Between = parked(#{~"do" => ~"ok"}),
+    Last = discarded(#{~"do" => ~"ok"}),
+    Asked = acted(Server, ~"/shigoto/dlq/redrive-all"),
+    ?assert(has(Asked, ~"Redrive 2 discarded jobs?")),
+    discard(Between),
+    ?assert(
+        has(acted(Server, confirmation(Asked)), ~"Nothing was redriven: the discarded jobs are not")
+    ),
+    ?assertEqual(
+        [~"discarded", ~"discarded", ~"discarded"], [state(Id) || Id <- [First, Between, Last]]
+    ).
 
 what_shigoto_does_not_do_changes_nothing(Config) ->
     Server = server(Config),
@@ -400,15 +432,31 @@ parked(Args, Params) ->
 -spec discarded(map()) -> integer().
 discarded(Args) ->
     Id = parked(Args),
+    ok = discard(Id),
+    Id.
+
+-spec discard(integer()) -> ok.
+discard(Id) ->
     #{} = shigoto_db:query(
         ?POOL,
         ~"""
-        UPDATE shigoto_jobs SET state = 'discarded', discarded_at = now(), attempt = max_attempts
+        UPDATE shigoto_jobs
+        SET state = 'discarded', discarded_at = now(), attempt = GREATEST(attempt, max_attempts)
         WHERE id = $1
         """,
         [Id]
     ),
-    Id.
+    ok.
+
+%% The path the confirm button of a "Redrive all" question posts to.
+-spec confirmation(binary()) -> binary().
+confirmation(Asked) ->
+    {match, [<<Escaped/binary>>]} = re:run(
+        Asked, ~"data-board-action=\"(/shigoto/dlq/redrive-all\\?confirm=[^\"]*)\"", [
+            {capture, [1], binary}
+        ]
+    ),
+    binary:replace(Escaped, ~"&amp;", ~"&", [global]).
 
 -spec inserted(map()) -> integer().
 inserted(Params) ->
