@@ -518,9 +518,7 @@ found(Word, {{_Starts, Listed, _Anywhere, _Words} = Names, _Ends}, Text, Start, 
     case {Named, lists:member(Word, ?SCHEMES)} of
         {{nothing, _Until}, true} -> scheme(Text, Start, End, Named);
         _ -> Named
-    end;
-found(_Word, _Rules, _Text, Start, _End) ->
-    {nothing, Start}.
+    end.
 
 %% `Name <quotes> <op> Value`, where the name is the whole word around the
 %% part of it that matched.

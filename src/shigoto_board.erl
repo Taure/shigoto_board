@@ -156,9 +156,7 @@ expected(redrive_all_max) ->
 expected(confirm_secret) ->
     ~"a binary of at least 32 bytes";
 expected(trusted_origins) ->
-    ~"a list of binaries, each an origin as a browser sends it, such as <<\"https://ops.example.com\">>";
-expected(_Option) ->
-    ~"a value the board can use".
+    ~"a list of binaries, each an origin as a browser sends it, such as <<\"https://ops.example.com\">>".
 
 -spec is_prefix(binary()) -> boolean().
 is_prefix(~"") ->
