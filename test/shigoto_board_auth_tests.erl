@@ -28,6 +28,7 @@ config_test_() ->
         fun callback_secures_every_route/0,
         fun a_hook_with_two_arguments_is_told_the_attempt/0,
         fun a_hook_with_one_argument_is_asked_as_before/0,
+        fun a_hook_with_both_arities_is_told_the_attempt/0,
         fun a_read_only_answer_stops_every_action/0,
         fun a_read_only_marker_is_the_atom_true_or_false/0,
         fun a_client_is_a_name_of_bounded_size/0,
@@ -231,6 +232,21 @@ a_hook_with_one_argument_is_asked_as_before() ->
                 nonsense
             ]
         ]
+    after
+        meck:unload(shigoto_board_auth_hook)
+    end.
+
+a_hook_with_both_arities_is_told_the_attempt() ->
+    meck:new(shigoto_board_auth_hook, [non_strict]),
+    try
+        meck:expect(shigoto_board_auth_hook, check, fun(_Req) -> {true, one_argument} end),
+        meck:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
+        application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
+        [
+            ?assertEqual({true, Attempt}, shigoto_board_auth:Callback(#{path => ~"/x"}))
+         || {Callback, Attempt} <- ?ATTEMPTS
+        ],
+        ?assertEqual(0, meck:num_calls(shigoto_board_auth_hook, check, 1))
     after
         meck:unload(shigoto_board_auth_hook)
     end.
@@ -511,7 +527,8 @@ roles_test_() ->
                 {"a viewer may not act", fun() -> viewer_may_not_act(Server) end},
                 {"a hook can refuse actions by itself", fun() -> auditor_is_refused(Server) end},
                 {"a hook can allow some actions", fun() -> pauser_only_pauses(Server) end},
-                {"anonymous gets nothing", fun() -> anonymous_gets_nothing(Server) end}
+                {"anonymous gets nothing", fun() -> anonymous_gets_nothing(Server) end},
+                {"a hook that fails lets nothing through", fun() -> a_failing_hook(Server) end}
             ]
         end}.
 
@@ -555,6 +572,34 @@ viewer_sees_no_buttons(Server) ->
         end
      || Page <- [~"jobs", ~"dlq"]
     ].
+
+%% A hook that raises has not said yes.
+a_failing_hook(Server) ->
+    Login = login(~"olive", ~"operator pw"),
+    [{_Name, Authorization}] = Login,
+    rows(),
+    meck:reset([shigoto, shigoto_dashboard]),
+    Log = shigoto_board_test_log:start(),
+    application:set_env(shigoto_board, test_hook_fails_for, Authorization),
+    try
+        [
+            begin
+                Response = ?SERVER:request(Server, Line, Login ++ [{~"content-length", ~"0"}]),
+                ?assertEqual({Line, 500}, {Line, ?SERVER:status(Response)}),
+                ?assertEqual(
+                    {Line, nomatch},
+                    {Line, binary:match(?SERVER:body(Response), ~"unmistakable_worker")}
+                )
+            end
+         || Line <- request_lines()
+        ],
+        ?assertEqual([], meck:history(shigoto)),
+        ?assertEqual([], meck:history(shigoto_dashboard))
+    after
+        application:unset_env(shigoto_board, test_hook_fails_for),
+        shigoto_board_test_log:stop(Log)
+    end,
+    ?assertEqual(200, ?SERVER:status(get(Server, ~"/shigoto/queues", Login))).
 
 viewer_may_not_act(Server) ->
     refused_every_action(Server, login(~"vera", ~"viewer pw")).
