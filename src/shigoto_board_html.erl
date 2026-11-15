@@ -422,8 +422,10 @@ cron_row({Name, Schedule, Worker, _Args}) ->
         {~"mono", text(Worker)},
         {~"", text(worker_queue(Worker))}
     ]);
-cron_row(Entry) ->
-    row([{~"", text(Entry)}, {~"mono", ~"-"}, {~"mono", ~"-"}, {~"", ~"-"}]).
+cron_row({Name, Schedule, Worker, Args, _Opts}) ->
+    cron_row({Name, Schedule, Worker, Args});
+cron_row(_Entry) ->
+    row([{~"", ~"malformed entry"}, {~"mono", ~"-"}, {~"mono", ~"-"}, {~"", ~"-"}]).
 
 worker_queue(Worker) when is_atom(Worker) ->
     try Worker:queue() of

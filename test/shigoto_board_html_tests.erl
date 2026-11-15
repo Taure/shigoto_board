@@ -155,6 +155,17 @@ cron_render_test() ->
     ?assert(has(B, ~"nightly")),
     ?assert(has(B, ~"some_worker")).
 
+cron_entry_with_options_test() ->
+    Entry = {~"nightly", ~"0 0 * * *", some_worker, #{~"api_key" => ~"s3cr3t"}, #{
+        timezone => ~"Europe/Stockholm"
+    }},
+    B = render(shigoto_board_html:cron_html([Entry, {~"bad", ~"* * * * *", #{~"k" => ~"s3cr3t"}}])),
+    ?assert(has(B, ~"<td>nightly</td><td class=\"mono\">0 0 * * *</td>")),
+    ?assert(has(B, ~"some_worker")),
+    ?assert(has(B, ~"malformed entry")),
+    ?assertNot(has(B, ~"s3cr3t")),
+    ?assertNot(has(B, ~"Stockholm")).
+
 cron_empty_test() ->
     B = render(shigoto_board_html:cron_html([])),
     ?assert(has(B, ~"No cron entries configured")).
