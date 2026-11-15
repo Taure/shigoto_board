@@ -24,6 +24,7 @@ action_test_() ->
         fun queue_name_is_percent_decoded/0,
         fun a_control_character_in_a_queue_name_is_refused/0,
         fun a_control_character_in_the_query_string_is_refused/0,
+        fun a_page_beyond_the_last_is_refused/0,
         fun fanout_queue_is_accepted/0,
         fun job_id_must_be_a_positive_integer/0,
         fun unverified_request_never_reaches_shigoto/0,
@@ -338,6 +339,15 @@ a_control_character_in_the_query_string_is_refused() ->
         Action <- [retry, cancel]
     ],
     ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+
+a_page_beyond_the_last_is_refused() ->
+    [
+        ?assertEqual({Action, {status, 400}}, {Action, ?M:Action(req(#{~"id" => ~"42"}, Qs))})
+     || Qs <- [~"page=401", ~"state=retryable&page=99999999999999999999"],
+        Action <- [retry, cancel]
+    ],
+    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    ?assertMatch({status, 200, _, _}, ?M:retry(req(#{~"id" => ~"42"}, ~"page=400"))).
 
 fanout_queue_is_accepted() ->
     {status, 200, _, _} = ?M:resume_queue(req(#{~"queue" => ~"broadcast"}, ~"")),

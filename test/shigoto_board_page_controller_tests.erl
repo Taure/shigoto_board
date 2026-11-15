@@ -56,10 +56,44 @@ a_refused_query_string_renders_nothing_test() ->
     ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"queue=a%0Db"})),
     ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"page=1&x=%00"})).
 
-filters_from_qs_caps_the_page_test() ->
-    ?assertEqual(100000, page([{~"page", ~"999999"}])),
-    ?assertEqual(1, page([{~"page", ~"99999999999999999999"}])),
-    ?assertEqual(1, page([{~"page", ~"-3"}])).
+filters_from_qs_refuses_a_page_beyond_the_last_test() ->
+    ?assertEqual(400, shigoto_board:max_page()),
+    ?assertEqual(400, page([{~"page", ~"400"}])),
+    ?assertEqual(1, page([{~"page", ~"-3"}])),
+    ?assertEqual(1, page([{~"page", ~"-99999999999999999"}])),
+    ?assertEqual(1, page([{~"page", ~"4e2"}])),
+    ?assertEqual(1, page([{~"page", true}])),
+    [
+        ?assertEqual(
+            {Page, {error, page_out_of_range}}, {Page, ?M:filters_from_qs([{~"page", Page}])}
+        )
+     || Page <- [
+            ~"401",
+            ~"999999",
+            ~"99999999999999999999",
+            ~"0000000000000000001",
+            binary:copy(~"9", 100000),
+            binary:copy(~"x", 19)
+        ]
+    ],
+    ?assertEqual({status, 400}, ?M:jobs(#{qs => ~"state=available&page=401"})),
+    ?assertEqual(
+        {error, control_character}, ?M:filters_from_qs([{~"page", ~"401"}, {~"queue", ~"a\rb"}])
+    ),
+    application:set_env(shigoto_board, max_page, 3),
+    try
+        ?assertEqual(3, page([{~"page", ~"3"}])),
+        ?assertEqual({error, page_out_of_range}, ?M:filters_from_qs([{~"page", ~"4"}])),
+        [
+            begin
+                application:set_env(shigoto_board, max_page, Invalid),
+                ?assertEqual({Invalid, 400}, {Invalid, shigoto_board:max_page()})
+            end
+         || Invalid <- [0, -1, 100001, infinity, ~"50", 2.5]
+        ]
+    after
+        application:unset_env(shigoto_board, max_page)
+    end.
 
 page(Qs) ->
     {ok, #{page := Page}} = ?M:filters_from_qs(Qs),

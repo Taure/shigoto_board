@@ -22,7 +22,8 @@ operators_only(Req) ->
 -doc """
 `test_logins` is a list of `{User, Password, Role}`. An `operator` may do
 everything, a `viewer` is marked read-only, an `auditor` is let through to
-view and refused every action, and a `pauser` may only pause and resume.
+view and refused every action, and a `pauser` may only pause and resume. Only
+the first two are named as a client.
 """.
 by_role(Req, Attempt) ->
     case cowboy_req:header(~"authorization", Req) of
@@ -48,9 +49,9 @@ logins() ->
     end.
 
 allowed(operator, User, _Attempt) ->
-    {true, #{user => User}};
+    {true, #{shigoto_board_client => User}};
 allowed(viewer, User, _Attempt) ->
-    {true, #{user => User, shigoto_board_read_only => true}};
+    {true, #{shigoto_board_client => User, shigoto_board_read_only => true}};
 allowed(auditor, _User, view) ->
     true;
 allowed(pauser, _User, view) ->

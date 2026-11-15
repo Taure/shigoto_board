@@ -608,7 +608,7 @@ jobs_html(Jobs, Filters) ->
 jobs_html(Jobs, Filters, Role) ->
     P = shigoto_board:prefix(),
     Page = maps:get(page, Filters, 1),
-    HasNext = length(Jobs) =:= ?PAGE_SIZE,
+    HasNext = length(Jobs) =:= ?PAGE_SIZE andalso Page < shigoto_board:max_page(),
     FilterQs = filter_qs(Filters),
     ActionQs = page_qs(FilterQs, Page),
     [

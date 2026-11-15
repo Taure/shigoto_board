@@ -3,7 +3,9 @@
 The board's live transport: one SSE stream per open page.
 
 `stream/1` is a normal Nova controller. It answers 404 for a page that has no
-live region, 400 for a query string with a control character in it and 503 when `max_streams` streams are already open; otherwise it
+live region, 400 for a query string the jobs page refuses and 503 when
+`max_streams` streams are already open, or `max_streams_per_client` for the
+client asking; otherwise it
 subscribes to `m:shigoto_board_poller` and returns `{stream, Code, Headers,
 Source}`. That tuple is picked up by a return-handler we register
 (`handle_stream/3`), which `stream_reply`s the SSE headers and then **holds the
@@ -19,8 +21,8 @@ so viewers of the same slice with the same role share one render.
 A stream ends after `stream_lifetime_ms`, whatever the client does. The page
 opens it with Datastar's `retry: 'always'`, so the browser reconnects and the
 host's auth callback runs again: a revoked session loses its live view within
-one lifetime. A stream whose client reads too slowly only ever holds the most
-recent frame.
+one lifetime. A stream asks for its next frame when the one it has is written,
+so a client that reads slowly holds one frame and skips the ticks it missed.
 """.
 
 -export([register/0, stream/1, handle_stream/3]).
@@ -45,15 +47,20 @@ stream(Req) ->
     case ?PAGES of
         #{Name := Page} ->
             case filters(Page, Req) of
-                {ok, Filters} -> subscribe({Page, Filters, shigoto_board_auth:role(Req)});
-                {error, control_character} -> {status, 400}
+                {ok, Filters} ->
+                    subscribe(
+                        {Page, Filters, shigoto_board_auth:role(Req)},
+                        shigoto_board_auth:client(Req)
+                    );
+                {error, _Refused} ->
+                    {status, 400}
             end;
         _ ->
             {status, 404}
     end.
 
-subscribe(View) ->
-    case shigoto_board_poller:subscribe(View) of
+subscribe(View, Client) ->
+    case shigoto_board_poller:subscribe(View, Client) of
         {ok, Poller} ->
             {stream, 200, headers(), Poller};
         {error, _} ->
@@ -72,7 +79,8 @@ hold(Req, Monitor, Deadline) ->
         Left when Left > 0 ->
             receive
                 {shigoto_board_frame, Frame} ->
-                    ok = cowboy_req:stream_body(latest(Frame), nofin, Req),
+                    ok = cowboy_req:stream_body(Frame, nofin, Req),
+                    ok = shigoto_board_poller:ack(),
                     hold(Req, Monitor, Deadline);
                 {'DOWN', Monitor, process, _Pid, _Reason} ->
                     finish(Req);
@@ -83,14 +91,6 @@ hold(Req, Monitor, Deadline) ->
             end;
         _ ->
             finish(Req)
-    end.
-
-%% Frames that queued up behind a slow client are superseded by the newest.
-latest(Frame) ->
-    receive
-        {shigoto_board_frame, Newer} -> latest(Newer)
-    after 0 ->
-        Frame
     end.
 
 %% Ends the response and the request process. Returning to Nova instead would

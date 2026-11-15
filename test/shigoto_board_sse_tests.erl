@@ -15,6 +15,9 @@ poller_test_() ->
         fun subscriptions_are_capped/0,
         fun a_slot_is_freed_when_the_subscriber_exits/0,
         fun subscribing_twice_takes_one_slot/0,
+        fun one_client_has_its_own_cap/0,
+        fun a_frame_is_sent_when_the_last_one_was_acked/0,
+        fun a_view_nobody_waits_for_is_not_rendered/0,
         fun nothing_is_rendered_without_subscribers/0,
         fun a_failing_view_does_not_stop_the_others/0,
         fun ticks_follow_the_refresh_interval/0
@@ -39,9 +42,73 @@ stop_poller(Pid) ->
     meck:unload(shigoto_dashboard),
     [
         application:unset_env(shigoto_board, Key)
-     || Key <- [prefix, refresh_ms, max_streams]
+     || Key <- [prefix, refresh_ms, max_streams, max_streams_per_client]
     ],
     ok.
+
+one_client_has_its_own_cap() ->
+    ?assertEqual(10, shigoto_board:max_streams_per_client()),
+    application:set_env(shigoto_board, max_streams_per_client, 2),
+    Alice = {key, ~"alice"},
+    View = {queues, undefined, operator},
+    [First, _Second] = [viewer(View, #{client => Alice}) || _ <- [1, 2]],
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe(View, Alice)),
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({workers, undefined, viewer}, Alice)),
+    _ = [
+        viewer(View, #{client => Other})
+     || Other <- [{key, ~"bob"}, {peer, {192, 0, 2, 1}}, {peer, {192, 0, 2, 2}}, unknown, unknown]
+    ],
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe(View, unknown)),
+    ?assertEqual(7, ?POLLER:stream_count()),
+    exit(First, kill),
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 6 end),
+    application:set_env(shigoto_board, max_streams_per_client, 0),
+    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe(View, {key, ~"carol"})),
+    application:set_env(shigoto_board, max_streams_per_client, 2),
+    ?assertMatch({ok, _}, ?POLLER:subscribe(View, Alice)),
+    [
+        begin
+            application:set_env(shigoto_board, max_streams_per_client, Invalid),
+            ?assertEqual({Invalid, 10}, {Invalid, shigoto_board:max_streams_per_client()})
+        end
+     || Invalid <- [-1, all, infinity, 2.5, ~"3"]
+    ].
+
+a_frame_is_sent_when_the_last_one_was_acked() ->
+    Slow = viewer({queues, undefined, operator}, #{ack => false}),
+    Quick = viewer({queues, undefined, operator}),
+    [
+        begin
+            ?POLLER ! tick,
+            ?assert(is_binary(frame_from(Quick)))
+        end
+     || _ <- lists:seq(1, 5)
+    ],
+    ?assertEqual(5, ?POLLER:stream_count() + 3),
+    ?assertEqual(1, length(frames_of(Slow))),
+    Slow ! ack,
+    ?assertEqual(1, length(frames_of(Slow))),
+    ?POLLER ! tick,
+    ?assert(is_binary(frame_from(Quick))),
+    ?assertEqual(2, length(frames_of(Slow))),
+    ?POLLER ! tick,
+    ?assert(is_binary(frame_from(Quick))),
+    ?assertEqual(2, length(frames_of(Slow))).
+
+a_view_nobody_waits_for_is_not_rendered() ->
+    [First | _] = Slow = [viewer({queues, undefined, operator}, #{ack => false}) || _ <- [1, 2, 3]],
+    ?POLLER ! tick,
+    ?POLLER ! tick,
+    ?POLLER ! tick,
+    ?assertEqual(3, ?POLLER:stream_count()),
+    ?assertEqual([1, 1, 1], [length(frames_of(Viewer)) || Viewer <- Slow]),
+    ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])),
+    First ! ack,
+    ?assertEqual(1, length(frames_of(First))),
+    ?POLLER ! tick,
+    ?assertEqual(3, ?POLLER:stream_count()),
+    ?assertEqual([2, 1, 1], [length(frames_of(Viewer)) || Viewer <- Slow]),
+    ?assertEqual(2, meck:num_calls(shigoto_dashboard, queue_stats, [])).
 
 one_render_per_view_whatever_the_audience() ->
     Viewers = [viewer({queues, undefined, operator}) || _ <- lists:seq(1, 8)],
@@ -72,24 +139,32 @@ each_view_is_rendered_separately() ->
 subscriptions_are_capped() ->
     application:set_env(shigoto_board, max_streams, 3),
     _ = [viewer({queues, undefined, operator}) || _ <- lists:seq(1, 3)],
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({workers, undefined, operator})),
+    ?assertEqual(
+        {error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator}, {key, self()})
+    ),
+    ?assertEqual(
+        {error, too_many_streams}, ?POLLER:subscribe({workers, undefined, operator}, {key, self()})
+    ),
     ?assertEqual(3, ?POLLER:stream_count()),
     application:set_env(shigoto_board, max_streams, 0),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})).
+    ?assertEqual(
+        {error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator}, {key, self()})
+    ).
 
 a_slot_is_freed_when_the_subscriber_exits() ->
     application:set_env(shigoto_board, max_streams, 1),
     Viewer = viewer({queues, undefined, operator}),
-    ?assertEqual({error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator})),
+    ?assertEqual(
+        {error, too_many_streams}, ?POLLER:subscribe({queues, undefined, operator}, {key, self()})
+    ),
     exit(Viewer, kill),
     ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end),
-    ?assertMatch({ok, _}, ?POLLER:subscribe({queues, undefined, operator})).
+    ?assertMatch({ok, _}, ?POLLER:subscribe({queues, undefined, operator}, {key, self()})).
 
 subscribing_twice_takes_one_slot() ->
     application:set_env(shigoto_board, max_streams, 1),
-    {ok, Poller} = ?POLLER:subscribe({queues, undefined, operator}),
-    ?assertEqual({ok, Poller}, ?POLLER:subscribe({workers, undefined, operator})),
+    {ok, Poller} = ?POLLER:subscribe({queues, undefined, operator}, {key, self()}),
+    ?assertEqual({ok, Poller}, ?POLLER:subscribe({workers, undefined, operator}, {key, self()})),
     ?assertEqual(Poller, whereis(?POLLER)),
     ?assertEqual(1, ?POLLER:stream_count()).
 
@@ -111,6 +186,7 @@ a_failing_view_does_not_stop_the_others() ->
     ?assert(is_binary(frame_from(Working))),
     ?POLLER ! tick,
     ?assert(is_binary(frame_from(Working))),
+    ?assertEqual(2, ?POLLER:stream_count()),
     ?assertEqual([], frames_of(Broken)),
     meck:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
     ?POLLER ! tick,
@@ -124,30 +200,41 @@ ticks_follow_the_refresh_interval() ->
     ?assert(is_binary(frame_from(Viewer))).
 
 unavailable_without_a_poller_test() ->
-    ?assertEqual({error, unavailable}, ?POLLER:subscribe({queues, undefined, operator})).
+    ?assertEqual(
+        {error, unavailable}, ?POLLER:subscribe({queues, undefined, operator}, {key, self()})
+    ).
 
 %% A process that subscribes and keeps every frame for the test to collect.
+%% It acks a frame when it has it, unless told to wait for `ack`.
 viewer(View) ->
+    viewer(View, #{}).
+
+viewer(View, Options) ->
     Test = self(),
     Pid = spawn(fun() ->
-        Test ! {subscribed, self(), ?POLLER:subscribe(View)},
-        collect([])
+        Client = maps:get(client, Options, {key, self()}),
+        Test ! {subscribed, self(), ?POLLER:subscribe(View, Client)},
+        collect([], [], maps:get(ack, Options, true))
     end),
     receive
         {subscribed, Pid, {ok, _Poller}} -> Pid
     after 2000 -> error(viewer_did_not_subscribe)
     end.
 
-collect(Frames) ->
+collect(Frames, Kept, Acks) ->
     receive
         {shigoto_board_frame, Frame} ->
-            collect([Frame | Frames]);
+            Acks andalso ?POLLER:ack(),
+            collect([Frame | Frames], [Frame | Kept], Acks);
+        ack ->
+            ok = ?POLLER:ack(),
+            collect(Frames, Kept, Acks);
         {next, From} when Frames =/= [] ->
             From ! {frame, self(), lists:last(Frames)},
-            collect(lists:droplast(Frames));
+            collect(lists:droplast(Frames), Kept, Acks);
         {all, From} ->
-            From ! {frames, self(), lists:reverse(Frames)},
-            collect(Frames)
+            From ! {frames, self(), lists:reverse(Kept)},
+            collect(Frames, Kept, Acks)
     end.
 
 frame_from(Viewer) ->
@@ -185,6 +272,7 @@ stream_test_() ->
                 {"streams beyond the limit are refused", fun() -> limit(Server) end},
                 {"a closed stream frees its slot", fun() -> disconnect(Server) end},
                 {"only live pages have a stream", fun() -> pages(Server) end},
+                {"a page beyond the last has no stream", fun() -> last_page(Server) end},
                 {"the page asks the browser to reconnect", fun() -> reconnects(Server) end}
             ]
         end}.
@@ -235,6 +323,82 @@ pages(Server) ->
      || Page <- [~"cron", ~"nope", ~"Queues", ~"queues%00", ~"overview/x"]
     ],
     ?assertEqual(0, ?POLLER:stream_count()).
+
+last_page(Server) ->
+    [
+        ?assertEqual(
+            {Qs, Status},
+            {Qs,
+                ?SERVER:status(
+                    ?SERVER:request(Server, [~"GET /shigoto/", Path, ~"?", Qs, ~" HTTP/1.1"])
+                )}
+        )
+     || Path <- [~"sse/jobs", ~"jobs"],
+        {Qs, Status} <- [
+            {~"page=401", 400},
+            {~"state=available&page=100000", 400},
+            {~"page=9999999999999999999999", 400}
+        ]
+    ],
+    ?assertEqual(
+        200, ?SERVER:status(?SERVER:request(Server, ~"GET /shigoto/jobs?page=400 HTTP/1.1"))
+    ),
+    ?assertEqual(0, ?POLLER:stream_count()).
+
+clients_test_() ->
+    {setup,
+        fun() ->
+            ?SERVER:start([
+                {prefix, ~"/shigoto"},
+                {auth, {shigoto_board_test_auth, by_role}},
+                {refresh_ms, 30},
+                {max_streams_per_client, 1},
+                {test_logins, [
+                    {~"olive", ~"pw", operator},
+                    {~"vera", ~"pw", viewer},
+                    {~"aud", ~"pw", auditor},
+                    {~"pat", ~"pw", pauser}
+                ]}
+            ])
+        end,
+        fun ?SERVER:stop/1, fun(Server) ->
+            [{"streams are counted per client", fun() -> per_client(Server) end}]
+        end}.
+
+%% The fixture names olive and vera as clients of their own; aud and pat get
+%% no auth data, so they are the address they both connect from.
+per_client(Server) ->
+    Open = [stream(Server, ~"/shigoto/sse/queues", User) || User <- [~"olive", ~"vera", ~"aud"]],
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 3 end),
+    [
+        begin
+            Refused = ?SERVER:request(Server, ~"GET /shigoto/sse/workers HTTP/1.1", [
+                {~"authorization", basic(User)}
+            ]),
+            ?assertEqual({User, 503}, {User, ?SERVER:status(Refused)}),
+            ?assertEqual(~"5", ?SERVER:header(~"retry-after", Refused))
+        end
+     || User <- [~"olive", ~"vera", ~"aud", ~"pat"]
+    ],
+    ?assertEqual(3, ?POLLER:stream_count()),
+    [ok = gen_tcp:close(Socket) || Socket <- Open],
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end),
+    Again = stream(Server, ~"/shigoto/sse/queues", ~"pat"),
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 1 end),
+    ok = gen_tcp:close(Again),
+    ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end).
+
+stream(Server, Path, User) ->
+    ?SERVER:open(Server, [
+        ~"GET ",
+        Path,
+        ~" HTTP/1.1\r\nhost: board.test\r\nauthorization: ",
+        basic(User),
+        ~"\r\n\r\n"
+    ]).
+
+basic(User) ->
+    <<"Basic ", (base64:encode(<<User/binary, ":pw">>))/binary>>.
 
 reconnects(Server) ->
     Body = ?SERVER:body(?SERVER:request(Server, ~"GET /shigoto/queues HTTP/1.1")),

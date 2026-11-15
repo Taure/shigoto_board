@@ -363,7 +363,7 @@ filters(_Page, _Text) ->
 viewer(View) ->
     Test = self(),
     Pid = spawn(fun() ->
-        Test ! {subscribed, self(), ?POLLER:subscribe(View)},
+        Test ! {subscribed, self(), ?POLLER:subscribe(View, {key, self()})},
         receive
             {shigoto_board_frame, Frame} -> Test ! {frame, self(), Frame}
         end,

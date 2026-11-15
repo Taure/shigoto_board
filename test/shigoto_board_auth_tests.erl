@@ -29,7 +29,8 @@ config_test_() ->
         fun a_hook_with_one_argument_is_asked_as_before/0,
         fun a_read_only_answer_stops_every_action/0,
         fun nothing_passes_without_a_hook/0,
-        fun role_is_read_from_the_auth_data/0
+        fun role_is_read_from_the_auth_data/0,
+        fun a_client_is_the_hooks_key_or_the_peer_address/0
     ]}.
 
 quiet() ->
@@ -236,6 +237,25 @@ role_is_read_from_the_auth_data() ->
             #{auth_data => shigoto_board_read_only},
             #{auth_data => [{shigoto_board_read_only, true}]},
             #{headers => #{~"shigoto_board_read_only" => ~"true"}}
+        ]
+    ].
+
+a_client_is_the_hooks_key_or_the_peer_address() ->
+    Peer = {{192, 0, 2, 7}, 50123},
+    [
+        ?assertEqual({Req, Client}, {Req, shigoto_board_auth:client(Req)})
+     || {Req, Client} <- [
+            {#{auth_data => #{shigoto_board_client => ~"u1"}, peer => Peer}, {key, ~"u1"}},
+            {#{auth_data => #{shigoto_board_client => 42}}, {key, 42}},
+            {#{auth_data => #{user => ~"u1"}, peer => Peer}, {peer, {192, 0, 2, 7}}},
+            {#{auth_data => ~"u1", peer => Peer}, {peer, {192, 0, 2, 7}}},
+            {#{peer => {{0, 0, 0, 0, 0, 0, 0, 1}, 4000}}, {peer, {0, 0, 0, 0, 0, 0, 0, 1}}},
+            {
+                #{peer => Peer, headers => #{~"x-forwarded-for" => ~"203.0.113.9"}},
+                {peer, {192, 0, 2, 7}}
+            },
+            {#{}, unknown},
+            {#{peer => undefined}, unknown}
         ]
     ].
 

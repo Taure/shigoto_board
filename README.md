@@ -35,6 +35,8 @@ Mount the board as a Nova app and configure it in `sys.config`:
 | `prefix` | `"/shigoto"` | URL prefix the board is mounted under. Set it here only: a `prefix` on the `nova_apps` entry is prepended on top of it and breaks the board's links. |
 | `refresh_ms` | `2000` | How often the live regions repaint. |
 | `max_streams` | `50` | Live streams open at once, over all viewers. Further streams get `503`; the page still renders, it just does not update. |
+| `max_streams_per_client` | `10` | Live streams one client may have open at once. A client is the `shigoto_board_client` the auth hook put in its `AuthData`, otherwise the peer address. See [Live streams](#live-streams). |
+| `max_page` | `400` | Last page of the jobs list. A request for a later page gets `400`. |
 | `stream_lifetime_ms` | `300000` | How long one live stream stays open before the browser reconnects and is authenticated again. |
 | `redact` | key list, see [Redaction](#redaction) | What of a job's args, meta and errors is masked. |
 | `redrive_all_max` | `100` | How many discarded jobs one confirmed "Redrive all" puts back, newest first. At most `1000`. |
@@ -154,6 +156,25 @@ read-only board.
 The callback runs when a request arrives. A live stream is therefore checked
 when it opens and again each time it reconnects, at the latest every
 `stream_lifetime_ms`.
+
+### Live streams
+
+Every open page holds one stream. `max_streams` bounds them over all viewers
+and `max_streams_per_client` per client, so one client cannot take every slot.
+The board counts a client by the peer address of the connection. Behind a
+reverse proxy that is the proxy's address for everyone, so the per-client limit
+is then one limit for all: have the auth hook name the client instead,
+
+```erlang
+{true, #{shigoto_board_client => UserId}}
+```
+
+or raise `max_streams_per_client` to `max_streams`. The board does not read
+`X-Forwarded-For`.
+
+A stream is sent its next frame when the one before is written to the client.
+A client that reads slowly holds one frame and misses the ticks in between; it
+does not make the board queue frames for it.
 
 ### Actions and CSRF
 

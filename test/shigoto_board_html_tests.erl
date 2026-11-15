@@ -184,6 +184,18 @@ dlq_render_rows_and_redrive_test() ->
     ?assert(has(B, ~"kaboom")),
     ?assert(has(B, ~"2026-07-04 08:00:00")).
 
+the_last_page_has_no_next_test() ->
+    Jobs = [#{id => Id, state => ~"available"} || Id <- lists:seq(1, 25)],
+    Filters = fun(Page) ->
+        #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => Page}
+    end,
+    Before = render(shigoto_board_html:jobs_html(Jobs, Filters(399))),
+    ?assert(has(Before, ~"/jobs?page=400\">Next</a>")),
+    Last = render(shigoto_board_html:jobs_html(Jobs, Filters(400))),
+    ?assert(has(Last, ~"<button class=\"btn btn-sm\" disabled>Next</button>")),
+    ?assert(has(Last, ~"/jobs?page=399\">Previous</a>")),
+    ?assertNot(has(Last, ~"page=401")).
+
 a_viewer_gets_no_buttons_test_() ->
     Filters = #{filter_state => ~"", filter_queue => ~"", filter_worker => ~"", page => 1},
     [

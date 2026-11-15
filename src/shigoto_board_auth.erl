@@ -33,6 +33,14 @@ A hook with two arguments can instead refuse `{action, _}` with
 `{false, 403, #{}}`. The buttons are then still shown to someone it lets
 `view`, unless it marks them read-only as above.
 
+## Who a stream belongs to
+
+At most `max_streams_per_client` live streams are open per client. A client is
+the `shigoto_board_client` of the `AuthData` map when the hook gave one, and
+the peer address of the connection otherwise. Behind a reverse proxy every
+request has the proxy's address, so everyone shares one client: have the hook
+answer `{true, #{shigoto_board_client => UserOrSessionId}}` to count per user.
+
 ## A host override
 
 Nova's `secure` option on the `nova_apps` entry replaces these callbacks with
@@ -50,14 +58,15 @@ read-only.
     redrive_job/1,
     redrive_all/1
 ]).
--export([role/1]).
+-export([role/1, client/1]).
 
 -type action() ::
     pause_queue | resume_queue | retry_job | cancel_job | redrive_job | redrive_all.
 -type attempt() :: view | {action, action()}.
 -type role() :: operator | viewer.
+-type client() :: {key, term()} | {peer, tuple()} | unknown.
 
--export_type([action/0, attempt/0, role/0]).
+-export_type([action/0, attempt/0, role/0, client/0]).
 
 -doc "Security callback of the pages, streams and assets.".
 -spec view(map()) -> term().
@@ -94,6 +103,12 @@ Whether the request may act. `viewer` when the hook marked it read-only,
 -spec role(map()) -> role().
 role(#{auth_data := #{shigoto_board_read_only := true}}) -> viewer;
 role(_Req) -> operator.
+
+-doc "Whose live stream the request opens. See the moduledoc.".
+-spec client(map()) -> client().
+client(#{auth_data := #{shigoto_board_client := Key}}) -> {key, Key};
+client(#{peer := {Address, _Port}}) when is_tuple(Address) -> {peer, Address};
+client(_Req) -> unknown.
 
 -spec asked(map(), attempt()) -> term().
 asked(Req, Attempt) ->

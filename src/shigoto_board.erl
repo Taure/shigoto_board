@@ -8,6 +8,8 @@ Configuration of the board, read from the `shigoto_board` application env.
     prefix/0,
     refresh_ms/0,
     max_streams/0,
+    max_streams_per_client/0,
+    max_page/0,
     stream_lifetime_ms/0,
     auth/0,
     redrive_all_max/0,
@@ -47,6 +49,29 @@ max_streams() ->
     case application:get_env(shigoto_board, max_streams, 50) of
         N when is_integer(N), N >= 0 -> N;
         _ -> 50
+    end.
+
+-doc """
+How many live streams one client may have open at once; see
+`shigoto_board_auth:client/1` for what a client is. Default 10.
+""".
+-spec max_streams_per_client() -> non_neg_integer().
+max_streams_per_client() ->
+    case application:get_env(shigoto_board, max_streams_per_client, 10) of
+        N when is_integer(N), N >= 0 -> N;
+        _ -> 10
+    end.
+
+-doc """
+The last page of the jobs list that can be asked for. A page is read with an
+`OFFSET`, so the cost of a view grows with its page number. Default 400, which
+is 10000 jobs deep.
+""".
+-spec max_page() -> pos_integer().
+max_page() ->
+    case application:get_env(shigoto_board, max_page, 400) of
+        N when is_integer(N), N >= 1, N =< 100000 -> N;
+        _ -> 400
     end.
 
 -doc "How long one live stream may stay open before the browser must reconnect. Default 5 minutes.".

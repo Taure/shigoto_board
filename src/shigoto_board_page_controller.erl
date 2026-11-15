@@ -29,7 +29,6 @@ A page is rendered for the `t:shigoto_board_auth:role/0` of its request: a
 ]).
 
 -define(PAGE_SIZE, 25).
--define(MAX_PAGE, 100000).
 -define(MAX_FILTER_BYTES, 255).
 -define(STATES, [
     ~"available", ~"executing", ~"retryable", ~"completed", ~"discarded", ~"cancelled"
@@ -65,7 +64,7 @@ jobs(Req) ->
     case filters_from_qs(cowboy_req:parse_qs(Req)) of
         {ok, Filters} ->
             full(Req, ~"jobs", jobs_stream_path(Filters), inner_for(Req, jobs, Filters));
-        {error, control_character} ->
+        {error, _Refused} ->
             {status, 400}
     end.
 
@@ -145,18 +144,22 @@ Parse the jobs filter/page state from a parsed query string.
 
 A query string with a control character (a byte below 0x20, or 0x7F) in any
 name or value is refused, known parameter or not: nothing of it is rendered.
+So is a `page` beyond `shigoto_board:max_page/0` or longer than 18 bytes. A
+shorter `page` that is not a number, or is below 1, is page 1.
 """.
 -spec filters_from_qs([{binary(), binary() | true}]) ->
-    {ok, map()} | {error, control_character}.
+    {ok, map()} | {error, control_character | page_out_of_range}.
 filters_from_qs(Qs) ->
-    case [Pair || Pair <- Qs, has_control_character(Pair)] of
-        [] ->
+    case {[Pair || Pair <- Qs, has_control_character(Pair)], qs_page(Qs)} of
+        {[], {ok, Page}} ->
             {ok, #{
                 filter_state => state_filter(qs_val(~"state", Qs)),
                 filter_queue => text_filter(qs_val(~"queue", Qs)),
                 filter_worker => text_filter(qs_val(~"worker", Qs)),
-                page => qs_page(Qs)
+                page => Page
             }};
+        {[], error} ->
+            {error, page_out_of_range};
         _ ->
             {error, control_character}
     end.
@@ -209,16 +212,25 @@ qs_val(Key, Qs) ->
         V -> V
     end.
 
+-spec qs_page([{binary(), binary() | true}]) -> {ok, pos_integer()} | error.
 qs_page(Qs) ->
     case proplists:get_value(~"page", Qs) of
-        V when is_binary(V), byte_size(V) =< 6 ->
-            try
-                min(?MAX_PAGE, max(1, binary_to_integer(V)))
+        V when is_binary(V), byte_size(V) > 18 ->
+            error;
+        V when is_binary(V) ->
+            try binary_to_integer(V) of
+                Page when Page > 0 ->
+                    case Page =< shigoto_board:max_page() of
+                        true -> {ok, Page};
+                        false -> error
+                    end;
+                _ ->
+                    {ok, 1}
             catch
-                _:_ -> 1
+                _:_ -> {ok, 1}
             end;
         _ ->
-            1
+            {ok, 1}
     end.
 
 page_of(Filters) ->
