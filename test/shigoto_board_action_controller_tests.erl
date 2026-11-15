@@ -265,24 +265,16 @@ a_confirmation_that_does_not_hold_changes_nothing() ->
         end,
         Confirmed
     ),
-    With = fun(Name, Value) ->
-        Confirmed#{
-            qs := qs(
-                maps:merge(
-                    #{
-                        confirm => Mac,
-                        nonce => Nonce,
-                        from => From,
-                        through => Through,
-                        count => Count,
-                        jobs => Jobs,
-                        expires => Expires
-                    },
-                    #{Name => Value}
-                )
-            )
-        }
-    end,
+    Given = #{
+        confirm => Mac,
+        nonce => Nonce,
+        from => From,
+        through => Through,
+        count => Count,
+        jobs => Jobs,
+        expires => Expires
+    },
+    With = fun(Name, Value) -> Confirmed#{qs := qs(Given#{Name => Value})} end,
     Refused = [
         With(confirm, Flipped),
         With(from, ~"3"),
