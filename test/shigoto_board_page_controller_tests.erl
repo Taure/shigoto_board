@@ -48,13 +48,13 @@ controller_test_() ->
 
 setup() ->
     application:set_env(shigoto_board, prefix, ~"/shigoto"),
-    meck:new(shigoto_dashboard, [non_strict]),
-    meck:expect(shigoto_dashboard, job_counts, 0, {ok, #{available => 3}}),
-    meck:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default", available => 3}]}),
-    meck:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, stale_jobs, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, batch_stats, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, search_jobs, fun(F) ->
+    stunt:new(shigoto_dashboard, [non_strict]),
+    stunt:expect(shigoto_dashboard, job_counts, 0, {ok, #{available => 3}}),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default", available => 3}]}),
+    stunt:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, stale_jobs, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, batch_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, search_jobs, fun(F) ->
         {ok, [
             #{
                 id => 1,
@@ -71,7 +71,7 @@ setup() ->
     ok.
 
 cleanup(_) ->
-    meck:unload(shigoto_dashboard),
+    stunt:unload(shigoto_dashboard),
     application:unset_env(shigoto_board, prefix).
 
 index_returns_full_page() ->
@@ -86,7 +86,7 @@ jobs_uses_qs_filters() ->
     %% stream path carries the filters + page
     ?assert(binary:match(Body, ~"/sse/jobs?state=available&page=2") =/= nomatch),
     %% search was called with the parsed filter + correct offset
-    History = meck:history(shigoto_dashboard),
+    History = stunt:history(shigoto_dashboard),
     ?assert(
         lists:any(
             fun
@@ -101,13 +101,13 @@ jobs_uses_qs_filters() ->
     ).
 
 page_inner_survives_dashboard_error() ->
-    meck:expect(shigoto_dashboard, queue_stats, 0, {error, no_connection}),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {error, no_connection}),
     Inner = iolist_to_binary(?M:page_inner(queues, undefined)),
     ?assert(binary:match(Inner, ~"Queues") =/= nomatch).
 
 dlq_queries_discarded_state() ->
     _ = iolist_to_binary(?M:page_inner(dlq, undefined)),
-    History = meck:history(shigoto_dashboard),
+    History = stunt:history(shigoto_dashboard),
     ?assert(
         lists:any(
             fun
