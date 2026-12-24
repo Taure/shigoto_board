@@ -3,7 +3,7 @@
  {<<"cowlib">>,{pkg,<<"cowlib">>,<<"2.22.0">>},2},
  {<<"datastar">>,
   {git,"https://github.com/Taure/datastar.git",
-       {ref,"fcc11f399294b305620a7c99ed633b898ce3889b"}},
+       {ref,"b1f08c5a4998aab33389eef1788619110829bb5b"}},
   0},
  {<<"erlydtl">>,{pkg,<<"erlydtl">>,<<"0.14.0">>},1},
  {<<"jhn_stdlib">>,{pkg,<<"jhn_stdlib">>,<<"5.11.2">>},1},
@@ -16,7 +16,7 @@
  {<<"seki">>,{pkg,<<"seki">>,<<"0.6.0">>},1},
  {<<"shigoto">>,
   {git,"https://github.com/Taure/shigoto.git",
-       {ref,"e7150c5e25e6bbf9290fe7497b3dbbf712d8c710"}},
+       {ref,"fd5d347413c2b3b928af52862b5314b577cef82a"}},
   0},
  {<<"telemetry">>,{pkg,<<"telemetry">>,<<"1.4.2">>},1},
  {<<"thoas">>,{pkg,<<"thoas">>,<<"1.2.1">>},1}]}.
