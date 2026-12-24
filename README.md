@@ -40,9 +40,17 @@ Mount it as a Nova app and set the prefix in its own environment, not in the
 
 ## Access
 
-The board has no login of its own, and its actions (retry, cancel, pause,
-redrive) change jobs. Serve it only on an internal listener or behind a proxy
-that authenticates.
+The board shows job args and its actions change jobs, so it refuses every
+request until you say who may use it. Name a Nova security callback, which gets
+the request and returns `true`, `{true, AuthData}` or a refusal:
+
+```erlang
+{shigoto_board, [{security, {my_auth, require_admin}}]}
+```
+
+`{security, open}` serves it without a check, for local development. The
+actions also refuse a request the browser marks as cross-site, so another site
+cannot make a logged-in user's browser post to them.
 
 ## Pages
 

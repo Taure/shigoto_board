@@ -12,7 +12,8 @@ action_test_() ->
         fun bad_job_id_is_rejected/0,
         fun redrive_retries_single_job/0,
         fun redrive_all_retries_by_discarded_state/0,
-        fun redrive_bad_job_id_is_rejected/0
+        fun redrive_bad_job_id_is_rejected/0,
+        fun cross_site_post_changes_nothing/0
     ]}.
 
 setup() ->
@@ -76,3 +77,19 @@ redrive_all_retries_by_discarded_state() ->
 redrive_bad_job_id_is_rejected() ->
     ?assertEqual({status, 400}, ?M:redrive(req(#{~"id" => ~"nope"}, ~""))),
     ?assertEqual(0, stunt:num_calls(shigoto, retry, ['_', '_'])).
+
+cross_site_post_changes_nothing() ->
+    Req = #{
+        bindings => #{~"id" => ~"42"}, qs => ~"", headers => #{~"sec-fetch-site" => ~"cross-site"}
+    },
+    ?assertEqual({status, 403}, ?M:retry(Req)),
+    ?assertEqual({status, 403}, ?M:cancel(Req)),
+    ?assertEqual({status, 403}, ?M:redrive(Req)),
+    ?assertEqual({status, 403}, ?M:redrive_all(Req)),
+    ?assertEqual({status, 403}, ?M:pause_queue(Req#{bindings => #{~"queue" => ~"default"}})),
+    ?assertEqual({status, 403}, ?M:resume_queue(Req#{bindings => #{~"queue" => ~"default"}})),
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, ['_', '_'])),
+    ?assertEqual(0, stunt:num_calls(shigoto, cancel, ['_', '_'])),
+    ?assertEqual(0, stunt:num_calls(shigoto, retry_by, ['_', '_'])),
+    ?assertEqual(0, stunt:num_calls(shigoto, pause_queue, ['_'])),
+    ?assertEqual(0, stunt:num_calls(shigoto, resume_queue, ['_'])).

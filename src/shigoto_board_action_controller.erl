@@ -8,28 +8,36 @@ Each mutates Shigoto and returns a one-shot Datastar response: a normal
 region. Nova's built-in `handle_status` sends it, so the clicking client sees
 the change immediately; other open clients converge on the next SSE poll. The
 job actions carry the current filter/page as query params so the repaint shows
-the same slice the user was looking at.
+the same slice the user was looking at. A request the browser marks as
+cross-site gets a 403 before anything changes.
 """.
 
 -export([pause_queue/1, resume_queue/1, retry/1, cancel/1, redrive/1, redrive_all/1]).
 
-pause_queue(Req) ->
+pause_queue(Req) -> checked(Req, fun do_pause_queue/1).
+resume_queue(Req) -> checked(Req, fun do_resume_queue/1).
+retry(Req) -> checked(Req, fun do_retry/1).
+cancel(Req) -> checked(Req, fun do_cancel/1).
+redrive(Req) -> checked(Req, fun do_redrive/1).
+redrive_all(Req) -> checked(Req, fun do_redrive_all/1).
+
+do_pause_queue(Req) ->
     Queue = binding(~"queue", Req),
     _ = shigoto:pause_queue(Queue),
     oneshot(shigoto_board_page_controller:page_inner(queues, undefined)).
 
-resume_queue(Req) ->
+do_resume_queue(Req) ->
     Queue = binding(~"queue", Req),
     _ = shigoto:resume_queue(Queue),
     oneshot(shigoto_board_page_controller:page_inner(queues, undefined)).
 
-retry(Req) ->
+do_retry(Req) ->
     job_action(Req, fun shigoto:retry/2).
 
-cancel(Req) ->
+do_cancel(Req) ->
     job_action(Req, fun shigoto:cancel/2).
 
-redrive(Req) ->
+do_redrive(Req) ->
     case job_id(Req) of
         {ok, Id} ->
             _ = shigoto:retry(shigoto_config:pool(), Id),
@@ -38,13 +46,19 @@ redrive(Req) ->
             {status, 400}
     end.
 
-redrive_all(_Req) ->
+do_redrive_all(_Req) ->
     _ = shigoto:retry_by(shigoto_config:pool(), #{state => ~"discarded"}),
     oneshot(shigoto_board_page_controller:page_inner(dlq, undefined)).
 
 %% ---------------------------------------------------------------------------
 %% internal
 %% ---------------------------------------------------------------------------
+
+checked(Req, Action) ->
+    case shigoto_board_access:same_origin(Req) of
+        true -> Action(Req);
+        false -> {status, 403}
+    end.
 
 job_action(Req, Fun) ->
     case job_id(Req) of

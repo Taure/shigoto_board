@@ -11,7 +11,7 @@ routes(_Env) ->
     [
         #{
             prefix => binary_to_list(shigoto_board:prefix()),
-            security => false,
+            security => shigoto_board_access:security(),
             routes => [
                 {"/", fun shigoto_board_page_controller:index/1, #{methods => [get]}},
                 {"/queues", fun shigoto_board_page_controller:queues/1, #{methods => [get]}},
