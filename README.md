@@ -306,7 +306,9 @@ The pause, resume, retry, cancel and redrive routes are `POST` only and are
 refused with `403` unless the request
 
 - is same-origin: `Sec-Fetch-Site: same-origin`, or, when the browser does not
-  send that header, an `Origin` naming the host the request was sent to, and
+  send that header, an `Origin` naming the host and port the request was sent
+  to (its `Host` header, or `:authority` on HTTP/2; `Origin: null` never
+  matches, `X-Forwarded-Host` is not read), and
 - carries the `x-csrf-token` header with the value of the `shigoto_board_csrf`
   cookie.
 
