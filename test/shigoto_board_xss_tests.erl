@@ -84,6 +84,8 @@ payloads() ->
         ~"&quot; data-on:load=&quot;alert(1)",
         ~"\" data-on:load=\"alert(1)",
         ~"' data-init='alert(1)",
+        ~"<div data-init=\"@post('/shigoto/dlq/redrive-all')\"></div>",
+        ~"x')+alert(1)+('",
         ~"x\" autofocus onfocus=\"alert(1)",
         ~"${alert(1)}",
         ~"`+alert(1)+`",
@@ -309,6 +311,18 @@ queue_name_never_reaches_an_expression_test() ->
         )
     ),
     ?assertEqual(2, count(Html, <<"data-on:click=\"", ?POST_ACTION/binary, "\"">>)).
+
+job_tags_are_escaped_test() ->
+    Tag = ~"<div data-init=\"@post('/shigoto/dlq/redrive-all')\">",
+    Job = (job(~"w", ~"retryable"))#{tags => [Tag, ~"ok"]},
+    Html = iolist_to_binary(?HTML:jobs_html([Job], filters(~""))),
+    ?assertEqual(nomatch, binary:match(Html, ~"<div data-init")),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(
+            Html, ~"&lt;div data-init=&quot;@post(&#39;/shigoto/dlq/redrive-all&#39;)&quot;&gt;, ok"
+        )
+    ).
 
 error_text_and_args_are_escaped_test() ->
     Evil = ~"<script>alert(1)</script>",
