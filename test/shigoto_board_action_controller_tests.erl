@@ -508,7 +508,7 @@ a_query_string_that_does_not_parse_is_refused() ->
         Action <- [retry, cancel, redrive_all]
     ],
     ?assertEqual(0, length(stunt:history(shigoto))),
-    ?assertEqual(0, stunt:num_calls(shigoto_dashboard, '_', '_')).
+    ?assertEqual([], stunt:history(shigoto_dashboard)).
 
 a_page_beyond_the_last_is_refused() ->
     [

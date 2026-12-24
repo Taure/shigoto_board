@@ -156,9 +156,9 @@ With `auth` missing or set to anything else, building the routes fails with
 `{shigoto_board_refusing_to_mount, Reason}` and Nova does not start. A hook
 that is not exported with one or two arguments is rejected the same way.
 
-`none` is not accepted in production. When the node's Nova environment
-(`{nova, [{environment, prod}]}` in `sys.config`) is `prod` or `production`,
-the board refuses to mount with
+`none` is accepted only when the node's Nova environment
+(`{nova, [{environment, dev}]}` in `sys.config`) is `dev`. With any other
+environment, `staging` and `test` included, the board refuses to mount with
 `{shigoto_board_refusing_to_mount, {auth_none_in_production, prod}}` and to
 start with `{shigoto_board_refusing_to_start, {auth_none_in_production, prod}}`.
 A board that a proxy or a private listener protects in production says so with
@@ -169,8 +169,7 @@ config:
 behind_the_proxy(_Req) -> true.
 ```
 
-Nova v0.19.0 takes a node that does not set its environment to be `prod`, so
-`none` also needs the host to name a development environment.
+Nova v0.19.0 takes a node that does not set its environment to be `prod`.
 
 A complete callback using HTTP basic auth:
 

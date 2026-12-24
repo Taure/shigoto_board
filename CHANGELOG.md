@@ -15,8 +15,8 @@ Access
   exported with one or two arguments, the routes are not built and Nova does
   not start: `{shigoto_board_refusing_to_mount, Reason}`. `{auth, none}` logs
   a warning when it mounts. (Authentication)
-- `{auth, none}` is refused when Nova's environment is `prod` or
-  `production`: `{shigoto_board_refusing_to_mount, {auth_none_in_production, Env}}`
+- `{auth, none}` is accepted only when Nova's environment is `dev`, the one
+  environment Nova itself treats as development. Anything else is refused: `{shigoto_board_refusing_to_mount, {auth_none_in_production, Env}}`
   and `{shigoto_board_refusing_to_start, {auth_none_in_production, Env}}`. A
   board behind an authenticating proxy names a hook that answers `true`.
   Nova v0.19.0 takes a node that names no environment to be `prod`.

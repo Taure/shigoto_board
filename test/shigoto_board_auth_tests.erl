@@ -24,7 +24,7 @@ config_test_() ->
         fun invalid_auth_refuses_to_mount/0,
         fun unexported_callback_refuses_to_mount/0,
         fun none_is_an_explicit_opt_out/0,
-        fun none_is_refused_in_production/0,
+        fun none_is_accepted_only_in_dev/0,
         fun none_is_refused_when_nova_names_no_environment/0,
         fun callback_secures_every_route/0,
         fun a_hook_with_two_arguments_is_told_the_attempt/0,
@@ -94,7 +94,7 @@ none_is_an_explicit_opt_out() ->
 
 %% Nova hands the router the environment the host named. A board that asks
 %% nobody is for a machine of one's own.
-none_is_refused_in_production() ->
+none_is_accepted_only_in_dev() ->
     application:set_env(shigoto_board, auth, none),
     [
         begin
@@ -111,14 +111,29 @@ none_is_refused_in_production() ->
             ),
             ?assertEqual(undefined, whereis(shigoto_board_sup))
         end
-     || Environment <- [prod, production, 'PROD', ~"prod", ~"Production", "production"]
+     || Environment <- [
+            prod,
+            production,
+            'PROD',
+            ~"prod",
+            "production",
+            test,
+            staging,
+            preprod,
+            undefined,
+            42,
+            ~"dev",
+            "dev",
+            [prod],
+            ~"prod\n"
+        ]
     ],
     [
         begin
             ?assertEqual({Environment, {ok, none}}, {Environment, shigoto_board:auth(Environment)}),
             ?assertMatch([#{security := false} | _], shigoto_board_router:routes(Environment))
         end
-     || Environment <- [dev, test, staging, preprod, undefined, 42, ~"dev", [prod]]
+     || Environment <- [dev]
     ],
     application:set_env(shigoto_board, auth, ?AUTH),
     ?assertEqual({ok, ?AUTH}, shigoto_board:auth(prod)),

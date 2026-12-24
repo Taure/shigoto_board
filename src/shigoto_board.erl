@@ -275,32 +275,22 @@ auth() ->
 what `nova:get_environment/0` answers and a router is handed) is
 `Environment`.
 
-`none` is an error when that is `prod` or `production`, as an atom or as
-text and whatever the case: the board then refuses to start and to build its
-routes. A board that something in front of it protects in production says so
-with a hook that answers `true`.
+`none` is an error unless that is `dev`, the one environment Nova treats as
+development: the board then refuses to start and to build its routes. A board
+that something in front of it protects outside dev says so with a hook that
+answers `true`.
 """.
 -spec auth(Environment :: term()) -> {ok, auth()} | {error, auth_error()}.
 auth(Environment) ->
     case auth() of
         {ok, none} ->
-            case is_production(Environment) of
-                true -> {error, {auth_none_in_production, Environment}};
-                false -> {ok, none}
+            case Environment of
+                dev -> {ok, none};
+                _ -> {error, {auth_none_in_production, Environment}}
             end;
         Other ->
             Other
     end.
-
--spec is_production(term()) -> boolean().
-is_production(Environment) when is_atom(Environment) ->
-    is_production(atom_to_binary(Environment));
-is_production(Environment) when is_binary(Environment), byte_size(Environment) =< 10 ->
-    lists:member(string:lowercase(Environment), [~"prod", ~"production"]);
-is_production(Environment) when is_list(Environment), length(Environment) =< 10 ->
-    is_production(<<<<C>> || C <- Environment, is_integer(C), C >= 0, C < 128>>);
-is_production(_Environment) ->
-    false.
 
 -doc """
 How many discarded jobs one confirmed "Redrive all" puts back, newest first.
