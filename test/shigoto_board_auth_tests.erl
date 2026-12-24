@@ -25,6 +25,7 @@ config_test_() ->
         fun unexported_callback_refuses_to_mount/0,
         fun none_is_an_explicit_opt_out/0,
         fun none_is_refused_in_production/0,
+        fun none_is_refused_when_nova_names_no_environment/0,
         fun callback_secures_every_route/0,
         fun a_hook_with_two_arguments_is_told_the_attempt/0,
         fun a_hook_with_one_argument_is_asked_as_before/0,
@@ -144,6 +145,15 @@ none_is_refused_in_production() ->
         shigoto_board_test_log:stop(Log)
     end.
 
+%% Nova v0.19.0 takes a node that names no environment to be `prod`.
+none_is_refused_when_nova_names_no_environment() ->
+    application:unset_env(nova, environment),
+    application:set_env(shigoto_board, auth, none),
+    ?assertEqual(
+        {error, {shigoto_board_refusing_to_start, {auth_none_in_production, prod}}},
+        shigoto_board_app:start(normal, [])
+    ).
+
 callback_secures_every_route() ->
     [
         begin
@@ -187,9 +197,9 @@ callback_secures_every_route() ->
     ].
 
 a_hook_with_two_arguments_is_told_the_attempt() ->
-    meck:new(shigoto_board_auth_hook, [non_strict]),
+    stunt:new(shigoto_board_auth_hook, [non_strict]),
     try
-        meck:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
+        stunt:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
         application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
         ?assertEqual({ok, {shigoto_board_auth_hook, check}}, shigoto_board:auth()),
         [
@@ -201,19 +211,19 @@ a_hook_with_two_arguments_is_told_the_attempt() ->
             lists:usort([
                 Req
              || {_Pid, {shigoto_board_auth_hook, check, [Req, _Attempt]}, _Answer} <-
-                    meck:history(shigoto_board_auth_hook)
+                    stunt:history(shigoto_board_auth_hook)
             ])
         )
     after
-        meck:unload(shigoto_board_auth_hook)
+        stunt:unload(shigoto_board_auth_hook)
     end.
 
 a_hook_with_one_argument_is_asked_as_before() ->
-    meck:new(shigoto_board_auth_hook, [non_strict]),
+    stunt:new(shigoto_board_auth_hook, [non_strict]),
     try
         [
             begin
-                meck:expect(shigoto_board_auth_hook, check, fun(#{path := ~"/x"}) -> Answer end),
+                stunt:expect(shigoto_board_auth_hook, check, fun(#{path := ~"/x"}) -> Answer end),
                 application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
                 [
                     ?assertEqual(
@@ -233,31 +243,31 @@ a_hook_with_one_argument_is_asked_as_before() ->
             ]
         ]
     after
-        meck:unload(shigoto_board_auth_hook)
+        stunt:unload(shigoto_board_auth_hook)
     end.
 
 a_hook_with_both_arities_is_told_the_attempt() ->
-    meck:new(shigoto_board_auth_hook, [non_strict]),
+    stunt:new(shigoto_board_auth_hook, [non_strict]),
     try
-        meck:expect(shigoto_board_auth_hook, check, fun(_Req) -> {true, one_argument} end),
-        meck:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
+        stunt:expect(shigoto_board_auth_hook, check, fun(_Req) -> {true, one_argument} end),
+        stunt:expect(shigoto_board_auth_hook, check, fun(_Req, Attempt) -> {true, Attempt} end),
         application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
         [
             ?assertEqual({true, Attempt}, shigoto_board_auth:Callback(#{path => ~"/x"}))
          || {Callback, Attempt} <- ?ATTEMPTS
         ],
-        ?assertEqual(0, meck:num_calls(shigoto_board_auth_hook, check, 1))
+        ?assertEqual(0, stunt:num_calls(shigoto_board_auth_hook, check, ['_']))
     after
-        meck:unload(shigoto_board_auth_hook)
+        stunt:unload(shigoto_board_auth_hook)
     end.
 
 a_read_only_answer_stops_every_action() ->
-    meck:new(shigoto_board_auth_hook, [non_strict]),
+    stunt:new(shigoto_board_auth_hook, [non_strict]),
     try
         ReadOnly = {true, #{user => ~"auditor", shigoto_board_read_only => true}},
         [
             begin
-                meck:expect(shigoto_board_auth_hook, check, Hook),
+                stunt:expect(shigoto_board_auth_hook, check, Hook),
                 application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
                 ?assertEqual(ReadOnly, shigoto_board_auth:view(#{})),
                 [
@@ -270,18 +280,18 @@ a_read_only_answer_stops_every_action() ->
          || Hook <- [fun(_Req) -> ReadOnly end, fun(_Req, _Attempt) -> ReadOnly end]
         ]
     after
-        meck:unload(shigoto_board_auth_hook)
+        stunt:unload(shigoto_board_auth_hook)
     end.
 
 a_read_only_marker_is_the_atom_true_or_false() ->
-    meck:new(shigoto_board_auth_hook, [non_strict]),
+    stunt:new(shigoto_board_auth_hook, [non_strict]),
     Log = shigoto_board_test_log:start(),
     try
         application:set_env(shigoto_board, auth, {shigoto_board_auth_hook, check}),
         [
             begin
                 Answer = {true, #{user => ~"ops", shigoto_board_read_only => Marker}},
-                meck:expect(shigoto_board_auth_hook, check, Hook(Answer)),
+                stunt:expect(shigoto_board_auth_hook, check, Hook(Answer)),
                 [
                     begin
                         ?assertEqual(
@@ -325,7 +335,7 @@ a_read_only_marker_is_the_atom_true_or_false() ->
             Marker <- [~"secret-marker", "secret-marker", 1, 0, yes, undefined, null, ~"false"]
         ],
         Operator = {true, #{user => ~"ops", shigoto_board_read_only => false}},
-        meck:expect(shigoto_board_auth_hook, check, fun(_Req, _Attempt) -> Operator end),
+        stunt:expect(shigoto_board_auth_hook, check, fun(_Req, _Attempt) -> Operator end),
         [
             ?assertEqual({Callback, Operator}, {Callback, shigoto_board_auth:Callback(#{})})
          || {Callback, _Attempt} <- ?ATTEMPTS
@@ -334,7 +344,7 @@ a_read_only_marker_is_the_atom_true_or_false() ->
         ?assertEqual([], shigoto_board_test_log:events())
     after
         shigoto_board_test_log:stop(Log),
-        meck:unload(shigoto_board_auth_hook)
+        stunt:unload(shigoto_board_auth_hook)
     end.
 
 nothing_passes_without_a_hook() ->
@@ -472,9 +482,9 @@ anonymous_is_rejected(Server) ->
         end
      || Line <- request_lines()
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
+    ?assertEqual(0, stunt:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, cancel, '_')).
 
 wrong_login_is_rejected(Server) ->
     [
@@ -540,15 +550,15 @@ operator_acts(Server) ->
      || {Page, Button} <- buttons()
     ],
     ?assertNotEqual(nomatch, binary:match(frame(Server, ~"queues", Login), ~"data-board-action")),
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     [
         ?assertEqual({Path, 200}, {Path, ?SERVER:status(post(Server, Path, Login))})
      || Path <- action_paths()
     ],
-    ?assertEqual(1, meck:num_calls(shigoto, pause_queue, '_')),
-    ?assertEqual(1, meck:num_calls(shigoto, resume_queue, '_')),
-    ?assertEqual(2, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(1, meck:num_calls(shigoto, cancel, '_')).
+    ?assertEqual(1, stunt:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(1, stunt:num_calls(shigoto, resume_queue, '_')),
+    ?assertEqual(2, stunt:num_calls(shigoto, retry, '_')),
+    ?assertEqual(1, stunt:num_calls(shigoto, cancel, '_')).
 
 viewer_sees_no_buttons(Server) ->
     Login = login(~"vera", ~"viewer pw"),
@@ -578,7 +588,7 @@ a_failing_hook(Server) ->
     Login = login(~"olive", ~"operator pw"),
     [{_Name, Authorization}] = Login,
     rows(),
-    meck:reset([shigoto, shigoto_dashboard]),
+    stunt:reset([shigoto, shigoto_dashboard]),
     Log = shigoto_board_test_log:start(),
     application:set_env(shigoto_board, test_hook_fails_for, Authorization),
     try
@@ -593,8 +603,8 @@ a_failing_hook(Server) ->
             end
          || Line <- request_lines()
         ],
-        ?assertEqual([], meck:history(shigoto)),
-        ?assertEqual([], meck:history(shigoto_dashboard))
+        ?assertEqual([], stunt:history(shigoto)),
+        ?assertEqual([], stunt:history(shigoto_dashboard))
     after
         application:unset_env(shigoto_board, test_hook_fails_for),
         shigoto_board_test_log:stop(Log)
@@ -611,18 +621,18 @@ auditor_is_refused(Server) ->
 
 pauser_only_pauses(Server) ->
     Login = login(~"pat", ~"pauser pw"),
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     ?assertEqual(
         [200, 200, 403, 403, 403, 403],
         [?SERVER:status(post(Server, Path, Login)) || Path <- action_paths()]
     ),
-    ?assertEqual(1, meck:num_calls(shigoto, pause_queue, '_')),
-    ?assertEqual(1, meck:num_calls(shigoto, resume_queue, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
+    ?assertEqual(1, stunt:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(1, stunt:num_calls(shigoto, resume_queue, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, cancel, '_')).
 
 anonymous_gets_nothing(Server) ->
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     [
         ?assertEqual({Line, 401}, {Line, ?SERVER:status(?SERVER:request(Server, Line, Headers))})
      || Line <- request_lines(),
@@ -631,15 +641,15 @@ anonymous_gets_nothing(Server) ->
             [{~"content-length", ~"0"}, {~"authorization", basic(~"vera", ~"operator pw")}]
         ]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 refused_every_action(Server, Login) ->
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     [
         ?assertEqual({Path, 403}, {Path, ?SERVER:status(post(Server, Path, Login))})
      || Path <- action_paths()
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 buttons() ->
     [
@@ -650,11 +660,11 @@ buttons() ->
     ].
 
 rows() ->
-    meck:expect(shigoto_dashboard, search_jobs, fun(Filters) ->
+    stunt:expect(shigoto_dashboard, search_jobs, fun(Filters) ->
         State = maps:get(state, Filters, ~"available"),
         {ok, [#{id => 7, worker => ~"unmistakable_worker", queue => ~"default", state => State}]}
     end),
-    meck:expect(
+    stunt:expect(
         shigoto_dashboard,
         queue_stats,
         0,

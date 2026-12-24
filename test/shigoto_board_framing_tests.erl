@@ -214,9 +214,9 @@ control_characters_are_refused(Server) ->
         end
      || Query <- Queries
     ],
-    ?assertEqual(0, meck:num_calls(shigoto_dashboard, search_jobs, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto_dashboard, search_jobs, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, cancel, '_')),
     ?assertEqual(0, ?POLLER:stream_count()).
 
 control_character_in_a_queue_name(Server) ->
@@ -228,8 +228,8 @@ control_character_in_a_queue_name(Server) ->
      || Name <- [~"default%0D", ~"%0Adefault", ~"de%00fault", ~"default%7F", ~"%0D%0A"],
         Verb <- [~"pause", ~"resume"]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, resume_queue, '_')).
+    ?assertEqual(0, stunt:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, resume_queue, '_')).
 
 field_like_filter(Server) ->
     Query = ~"queue=event%3A%20datastar-patch-signals&worker=data%3A%20signals%20%7B%7D",
@@ -274,27 +274,30 @@ start() ->
     application:set_env(shigoto_board, max_streams, 10),
     #{level := Level} = logger:get_primary_config(),
     ok = logger:set_primary_config(level, critical),
-    meck:new([shigoto, shigoto_config, shigoto_dashboard], [non_strict, no_link]),
-    meck:expect(shigoto_config, pool, 0, test_pool),
-    meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
-    meck:expect(shigoto_config, fanout_queues, 0, []),
-    meck:expect(shigoto_config, encryption_keys, 0, []),
-    meck:expect(shigoto_config, encryption_key, 0, undefined),
-    meck:expect(shigoto_config, cron_entries, fun() -> [{text(), text(), text(), #{}}] end),
-    meck:expect(shigoto, pause_queue, fun(_Queue) -> failed() end),
-    meck:expect(shigoto, resume_queue, fun(_Queue) -> failed() end),
-    meck:expect(shigoto, retry, fun(_Pool, _Id) -> failed() end),
-    meck:expect(shigoto, cancel, fun(_Pool, _Id) -> failed() end),
-    meck:expect(shigoto_dashboard, job_counts, fun() -> {ok, counts(text())} end),
-    meck:expect(shigoto_dashboard, queue_stats, fun() ->
+    [
+        ok = stunt:new(Mod, [non_strict, no_link])
+     || Mod <- [shigoto, shigoto_config, shigoto_dashboard]
+    ],
+    stunt:expect(shigoto_config, pool, 0, test_pool),
+    stunt:expect(shigoto_config, queues, 0, [{~"default", 10}]),
+    stunt:expect(shigoto_config, fanout_queues, 0, []),
+    stunt:expect(shigoto_config, encryption_keys, 0, []),
+    stunt:expect(shigoto_config, encryption_key, 0, undefined),
+    stunt:expect(shigoto_config, cron_entries, fun() -> [{text(), text(), text(), #{}}] end),
+    stunt:expect(shigoto, pause_queue, fun(_Queue) -> failed() end),
+    stunt:expect(shigoto, resume_queue, fun(_Queue) -> failed() end),
+    stunt:expect(shigoto, retry, fun(_Pool, _Id) -> failed() end),
+    stunt:expect(shigoto, cancel, fun(_Pool, _Id) -> failed() end),
+    stunt:expect(shigoto_dashboard, job_counts, fun() -> {ok, counts(text())} end),
+    stunt:expect(shigoto_dashboard, queue_stats, fun() ->
         {ok, [(counts(text()))#{queue => text(), other => 2, is_paused => text()}]}
     end),
-    meck:expect(shigoto_dashboard, worker_stats, fun() ->
+    stunt:expect(shigoto_dashboard, worker_stats, fun() ->
         {ok, [(counts(text()))#{worker => text(), total => text()}]}
     end),
-    meck:expect(shigoto_dashboard, batch_stats, fun() -> {ok, [batch(text())]} end),
-    meck:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [job(text(), ~"executing")]} end),
-    meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, jobs(text())} end),
+    stunt:expect(shigoto_dashboard, batch_stats, fun() -> {ok, [batch(text())]} end),
+    stunt:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [job(text(), ~"executing")]} end),
+    stunt:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, jobs(text())} end),
     ok = shigoto_board_confirm:new_table(),
     {ok, Poller} = ?POLLER:start_link(),
     true = unlink(Poller),
@@ -303,7 +306,7 @@ start() ->
 stop({Poller, Level}) ->
     ok = gen_server:stop(Poller),
     true = ets:delete(shigoto_board_confirm),
-    meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
+    stunt:unload([shigoto, shigoto_config, shigoto_dashboard]),
     [
         application:unset_env(shigoto_board, Key)
      || Key <- [prefix, refresh_ms, max_streams, framing_test_text]

@@ -1,26 +1,32 @@
 # shigoto_board
 
-Live dashboard for the [Shigoto](https://github.com/Taure/shigoto) background job system. Built with [Nova](https://github.com/novaframework/nova) and [Datastar](https://github.com/starfederation/datastar) - server-rendered HTML with live SSE updates, no build step and no client framework.
+A live web dashboard for [Shigoto](https://github.com/Taure/shigoto), the
+PostgreSQL job queue for Erlang and Elixir: queues, workers, jobs, batches,
+cron and failures, with retry, cancel and pause from the browser.
+
+It is a [Nova](https://github.com/novaframework/nova) app that mounts on your
+existing Nova listener. Pages are server-rendered and repainted over SSE with
+[Datastar](https://github.com/starfederation/datastar): no build step, no
+client framework, `datastar.js` served from the board itself.
 
 ## Installation
 
-Add to your `rebar.config`:
+shigoto_board is not on Hex yet. Add it as a git dependency, pinned to a
+commit:
 
 ```erlang
 {deps, [
-    {shigoto_board, {git, "https://github.com/Taure/shigoto_board.git", {tag, "vX.Y.Z"}}}
+    {shigoto_board, {git, "https://github.com/Taure/shigoto_board.git", {ref, "<commit>"}}}
 ]}.
 ```
-
-<!-- Release: replace vX.Y.Z above with the first tag, and A.B.C below with
-     the Shigoto release the database suite passes against. -->
 
 The board needs Shigoto A.B.C or later. See [CHANGELOG.md](CHANGELOG.md) for
 what changes for a host when upgrading.
 
 ## Configuration
 
-Mount the board as a Nova app and configure it in `sys.config`:
+Mount it as a Nova app and set the prefix in its own environment, not in the
+`nova_apps` entry (Nova would add it twice):
 
 ```erlang
 {my_app, [
@@ -163,8 +169,8 @@ config:
 behind_the_proxy(_Req) -> true.
 ```
 
-Nova's environment is `dev` when the host does not set it, so this only helps
-a host that names its production environment.
+Nova v0.19.0 takes a node that does not set its environment to be `prod`, so
+`none` also needs the host to name a development environment.
 
 A complete callback using HTTP basic auth:
 
@@ -447,7 +453,8 @@ database cannot be reached, the page says that it could not be read and why
 (an SQLSTATE or the tag of the error, as for actions) in place of its tables,
 and the live stream puts the tables back when the read works again.
 
-## How it works
+For metrics and alerting, see
+[shigoto_metrics](https://github.com/Taure/shigoto_metrics).
 
 Each page server-renders a first-paint snapshot, then a `data-init` SSE stream
 (`/<prefix>/sse/:page`) repaints the `#page` region. One process renders each
@@ -457,18 +464,10 @@ of browsers. The jobs filter/page state rides as query params on the stream
 URL. Mutations (pause/resume, retry, cancel, redrive) post back and return a
 one-shot Datastar patch.
 
-Nova must be v0.17.0 or later; the board pins v0.18.3.
-
-Nova v0.18.3 asks for cowboy 2.18.0. The board asks for cowboy 2.21 and cowlib
-2.22 or later within 2.x itself (`~> 2.21`, `~> 2.22`), the first pair without
-known advisories; its lock has cowboy 2.21.0, cowlib 2.22.0 and ranch 2.4.0. A host's own top-level deps decide what it runs, so a host that also
-depends on Nova directly should name them too:
-
-```erlang
-{deps, [{cowboy, "2.21.0"}, {cowlib, "2.22.0"}, shigoto_board]}.
-```
-
-and check with `rebar3 tree` that it gets cowboy 2.21.0 or later.
+Nova must be v0.17.0 or later; the board pins v0.19.0, which asks for cowboy
+2.21 and cowlib 2.22, the first pair without known advisories. A host's own
+top-level deps decide what it runs, so check with `rebar3 tree` that it gets
+cowboy 2.21.0 and cowlib 2.22.0 or later.
 
 ## Tests
 
@@ -477,9 +476,8 @@ and check with `rebar3 tree` that it gets cowboy 2.21.0 or later.
 `rebar3 ct` runs the board over HTTP against Shigoto on PostgreSQL, every
 page, every live stream and every action. With an encryption key set it
 checks that nothing Shigoto encrypts reaches a page, a stream or the answer to
-an action, also on a node that does not have the key. It needs Shigoto A.B.C
-or later, which is newer than what `rebar.lock` holds until the release, and
-the database of `docker-compose.yml`:
+an action, also on a node that does not have the key. It needs the database
+of `docker-compose.yml`:
 
 ```sh
 docker compose up -d --wait

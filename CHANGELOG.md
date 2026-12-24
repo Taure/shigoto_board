@@ -19,6 +19,7 @@ Access
   `production`: `{shigoto_board_refusing_to_mount, {auth_none_in_production, Env}}`
   and `{shigoto_board_refusing_to_start, {auth_none_in_production, Env}}`. A
   board behind an authenticating proxy names a hook that answers `true`.
+  Nova v0.19.0 takes a node that names no environment to be `prod`.
   (Authentication)
 - The hook is asked for every page, live stream, asset, heartbeat and action.
   With two arguments it is told the attempt: `view`, or `{action, Action}`
@@ -120,9 +121,9 @@ Configuration
 
 Dependencies
 
-- Nova is pinned to v0.18.3 (v0.17.0 or later is needed). The board asks for
-  cowboy `~> 2.21` and cowlib `~> 2.22` itself; a host that also depends on
-  Nova should name them too and check `rebar3 tree`. (How it works)
+- Nova is pinned to v0.19.0 (v0.17.0 or later is needed), which asks for
+  cowboy 2.21 and cowlib 2.22. A host's own deps decide; check
+  `rebar3 tree`. (How it works)
 - The Datastar SDK is pinned to v0.1.0, its first release. A host that also
   depends on `datastar` gets that version, whose builders raise on an option
   or argument they do not take.

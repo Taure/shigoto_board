@@ -138,15 +138,15 @@ renderers() ->
     ].
 
 jobs_page(Qs) ->
-    meck:new(shigoto_dashboard, [non_strict]),
-    meck:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
+    stunt:new(shigoto_dashboard, [non_strict]),
+    stunt:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
     try
         case shigoto_board_page_controller:jobs(#{qs => cow_qs:qs(Qs)}) of
             {status, 200, _Headers, Body, _Req} -> Body;
             {status, 400} -> ~""
         end
     after
-        meck:unload(shigoto_dashboard)
+        stunt:unload(shigoto_dashboard)
     end.
 
 counts(X) ->

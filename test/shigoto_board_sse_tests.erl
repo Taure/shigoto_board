@@ -29,17 +29,17 @@ start_poller() ->
     application:set_env(shigoto_board, prefix, ~"/shigoto"),
     application:set_env(shigoto_board, refresh_ms, 600000),
     application:set_env(shigoto_board, max_streams, 10),
-    meck:new(shigoto_dashboard, [non_strict, no_link]),
-    meck:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default"}]}),
-    meck:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
+    stunt:new(shigoto_dashboard, [non_strict, no_link]),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default"}]}),
+    stunt:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, search_jobs, 1, {ok, []}),
     {ok, Pid} = ?POLLER:start_link(),
     true = unlink(Pid),
     Pid.
 
 stop_poller(Pid) ->
     ok = gen_server:stop(Pid),
-    meck:unload(shigoto_dashboard),
+    stunt:unload(shigoto_dashboard),
     [
         application:unset_env(shigoto_board, Key)
      || Key <- [prefix, refresh_ms, max_streams, max_streams_per_client]
@@ -102,25 +102,25 @@ a_view_nobody_waits_for_is_not_rendered() ->
     ?POLLER ! tick,
     ?assertEqual(3, ?POLLER:stream_count()),
     ?assertEqual([1, 1, 1], [length(frames_of(Viewer)) || Viewer <- Slow]),
-    ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])),
+    ?assertEqual(1, stunt:num_calls(shigoto_dashboard, queue_stats, [])),
     First ! ack,
     ?assertEqual(1, length(frames_of(First))),
     ?POLLER ! tick,
     ?assertEqual(3, ?POLLER:stream_count()),
     ?assertEqual([2, 1, 1], [length(frames_of(Viewer)) || Viewer <- Slow]),
-    ?assertEqual(2, meck:num_calls(shigoto_dashboard, queue_stats, [])).
+    ?assertEqual(2, stunt:num_calls(shigoto_dashboard, queue_stats, [])).
 
 one_render_per_view_whatever_the_audience() ->
     Viewers = [viewer({queues, undefined, operator}) || _ <- lists:seq(1, 8)],
     ?POLLER ! tick,
     [Frame | _] = Frames = [frame_from(Viewer) || Viewer <- Viewers],
-    ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])),
+    ?assertEqual(1, stunt:num_calls(shigoto_dashboard, queue_stats, [])),
     ?assertEqual([Frame], lists:usort(Frames)),
     ?assertNotEqual(nomatch, binary:match(Frame, ~"datastar-patch-elements")),
     ?assertNotEqual(nomatch, binary:match(Frame, ~"selector #page")),
     ?POLLER ! tick,
     _ = [frame_from(Viewer) || Viewer <- Viewers],
-    ?assertEqual(2, meck:num_calls(shigoto_dashboard, queue_stats, [])).
+    ?assertEqual(2, stunt:num_calls(shigoto_dashboard, queue_stats, [])).
 
 each_view_is_rendered_separately() ->
     Available = #{filter_state => ~"available", page => 1},
@@ -133,8 +133,8 @@ each_view_is_rendered_separately() ->
     ],
     ?POLLER ! tick,
     _ = [frame_from(Viewer) || Viewer <- Viewers],
-    ?assertEqual(2, meck:num_calls(shigoto_dashboard, search_jobs, '_')),
-    ?assertEqual(1, meck:num_calls(shigoto_dashboard, queue_stats, [])).
+    ?assertEqual(2, stunt:num_calls(shigoto_dashboard, search_jobs, '_')),
+    ?assertEqual(1, stunt:num_calls(shigoto_dashboard, queue_stats, [])).
 
 subscriptions_are_capped() ->
     application:set_env(shigoto_board, max_streams, 3),
@@ -174,12 +174,12 @@ nothing_is_rendered_without_subscribers() ->
     ok = wait_until(fun() -> ?POLLER:stream_count() =:= 0 end),
     ?POLLER ! tick,
     ?assertEqual(0, ?POLLER:stream_count()),
-    ?assertEqual(0, meck:num_calls(shigoto_dashboard, queue_stats, [])).
+    ?assertEqual(0, stunt:num_calls(shigoto_dashboard, queue_stats, [])).
 
 a_failing_view_does_not_stop_the_others() ->
     #{level := Level} = logger:get_primary_config(),
     ok = logger:set_primary_config(level, critical),
-    meck:expect(shigoto_dashboard, queue_stats, 0, fun() -> exit(no_pool) end),
+    stunt:expect(shigoto_dashboard, queue_stats, fun() -> exit(no_pool) end),
     Broken = viewer({queues, undefined, operator}),
     Working = viewer({workers, undefined, operator}),
     ?POLLER ! tick,
@@ -188,7 +188,7 @@ a_failing_view_does_not_stop_the_others() ->
     ?assert(is_binary(frame_from(Working))),
     ?assertEqual(2, ?POLLER:stream_count()),
     ?assertEqual([], frames_of(Broken)),
-    meck:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
     ?POLLER ! tick,
     ?assert(is_binary(frame_from(Broken))),
     ok = logger:set_primary_config(level, Level).
@@ -480,16 +480,16 @@ stays_open_after_an_action(Server) ->
 
 asked_at_an_interval(Server) ->
     ?assertEqual(30000, shigoto_board_sse:ask_again_ms()),
-    meck:new(shigoto_board_sse, [passthrough, no_link]),
+    stunt:new(shigoto_board_sse, [passthrough, no_link]),
     try
-        meck:expect(shigoto_board_sse, ask_again_ms, 0, 100),
+        stunt:expect(shigoto_board_sse, ask_again_ms, 0, 100),
         Stream = stream(Server, ~"/shigoto/sse/queues", ~"aud"),
         {open, _First} = until_ended(Stream, 300),
         application:set_env(shigoto_board, test_logins, []),
         ?assertMatch({ended, _}, until_ended(Stream, 10000)),
         ok = gen_tcp:close(Stream)
     after
-        meck:unload(shigoto_board_sse)
+        stunt:unload(shigoto_board_sse)
     end.
 
 acted(Server, User) ->

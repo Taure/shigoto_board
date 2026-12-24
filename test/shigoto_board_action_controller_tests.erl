@@ -49,31 +49,31 @@ action_test_() ->
 
 setup() ->
     application:set_env(shigoto_board, prefix, ~"/shigoto"),
-    meck:new(shigoto, [non_strict]),
-    meck:expect(shigoto, pause_queue, 1, ok),
-    meck:expect(shigoto, resume_queue, 1, ok),
-    meck:expect(shigoto, retry, 2, ok),
-    meck:expect(shigoto, cancel, 2, ok),
-    meck:new(shigoto_config, [non_strict]),
-    meck:expect(shigoto_config, pool, 0, my_pool),
-    meck:expect(shigoto_config, queues, 0, [{~"default", 10}, {~"mailers", 5}]),
-    meck:expect(shigoto_config, fanout_queues, 0, [{~"broadcast", 2, #{}}]),
-    meck:expect(shigoto_config, encryption_keys, 0, []),
-    meck:expect(shigoto_config, encryption_key, 0, undefined),
-    meck:new(shigoto_dashboard, [non_strict]),
-    meck:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
+    stunt:new(shigoto, [non_strict]),
+    stunt:expect(shigoto, pause_queue, 1, ok),
+    stunt:expect(shigoto, resume_queue, 1, ok),
+    stunt:expect(shigoto, retry, 2, ok),
+    stunt:expect(shigoto, cancel, 2, ok),
+    stunt:new(shigoto_config, [non_strict]),
+    stunt:expect(shigoto_config, pool, 0, my_pool),
+    stunt:expect(shigoto_config, queues, 0, [{~"default", 10}, {~"mailers", 5}]),
+    stunt:expect(shigoto_config, fanout_queues, 0, [{~"broadcast", 2, #{}}]),
+    stunt:expect(shigoto_config, encryption_keys, 0, []),
+    stunt:expect(shigoto_config, encryption_key, 0, undefined),
+    stunt:new(shigoto_dashboard, [non_strict]),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {ok, []}),
     _ = ets:new(?JOBS, [named_table, public, ordered_set]),
     ok = shigoto_board_confirm:new_table(),
-    meck:expect(shigoto_dashboard, search_jobs, fun search_jobs/1),
-    meck:expect(shigoto, retry, fun retry/2),
-    meck:expect(shigoto, get_job, fun get_job/1),
+    stunt:expect(shigoto_dashboard, search_jobs, fun search_jobs/1),
+    stunt:expect(shigoto, retry, fun retry/2),
+    stunt:expect(shigoto, get_job, fun get_job/1),
     shigoto_board_test_log:start().
 
 cleanup(Log) ->
     shigoto_board_test_log:stop(Log),
     true = ets:delete(?JOBS),
     _ = [ets:delete(shigoto_board_confirm) || ets:whereis(shigoto_board_confirm) =/= undefined],
-    meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
+    stunt:unload([shigoto, shigoto_config, shigoto_dashboard]),
     application:unset_env(shigoto_board, redrive_all_max),
     application:unset_env(shigoto_board, confirm_secret),
     application:unset_env(shigoto_board, prefix).
@@ -94,32 +94,32 @@ same_origin(Req) ->
 
 pause_calls_shigoto_and_patches() ->
     {status, 200, Headers, Body} = ?M:pause_queue(req(#{~"queue" => ~"default"}, ~"")),
-    ?assertEqual(~"default", meck:capture(first, shigoto, pause_queue, ['_'], 1)),
+    ?assertEqual(~"default", stunt:capture(first, shigoto, pause_queue, ['_'], 1)),
     ?assertMatch(#{~"content-type" := _}, Headers),
     ?assert(is_binary(Body)).
 
 resume_calls_shigoto() ->
     {status, 200, _, _} = ?M:resume_queue(req(#{~"queue" => ~"mailers"}, ~"")),
-    ?assertEqual(~"mailers", meck:capture(first, shigoto, resume_queue, ['_'], 1)).
+    ?assertEqual(~"mailers", stunt:capture(first, shigoto, resume_queue, ['_'], 1)).
 
 retry_calls_shigoto_with_pool() ->
     {status, 200, _, _} = ?M:retry(req(#{~"id" => ~"42"}, ~"state=retryable&page=1")),
-    ?assertEqual(my_pool, meck:capture(first, shigoto, retry, ['_', '_'], 1)),
-    ?assertEqual(42, meck:capture(first, shigoto, retry, ['_', '_'], 2)).
+    ?assertEqual(my_pool, stunt:capture(first, shigoto, retry, ['_', '_'], 1)),
+    ?assertEqual(42, stunt:capture(first, shigoto, retry, ['_', '_'], 2)).
 
 cancel_calls_shigoto() ->
     {status, 200, _, _} = ?M:cancel(req(#{~"id" => ~"7"}, ~"")),
-    ?assertEqual(my_pool, meck:capture(first, shigoto, cancel, ['_', '_'], 1)),
-    ?assertEqual(7, meck:capture(first, shigoto, cancel, ['_', '_'], 2)).
+    ?assertEqual(my_pool, stunt:capture(first, shigoto, cancel, ['_', '_'], 1)),
+    ?assertEqual(7, stunt:capture(first, shigoto, cancel, ['_', '_'], 2)).
 
 bad_job_id_is_rejected() ->
     ?assertEqual({status, 400}, ?M:retry(req(#{~"id" => ~"notanint"}, ~""))),
-    ?assertEqual(0, meck:num_calls(shigoto, retry, ['_', '_'])).
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, ['_', '_'])).
 
 redrive_retries_single_job() ->
     {status, 200, _, _} = ?M:redrive(req(#{~"id" => ~"11"}, ~"")),
-    ?assertEqual(my_pool, meck:capture(first, shigoto, retry, ['_', '_'], 1)),
-    ?assertEqual(11, meck:capture(first, shigoto, retry, ['_', '_'], 2)).
+    ?assertEqual(my_pool, stunt:capture(first, shigoto, retry, ['_', '_'], 1)),
+    ?assertEqual(11, stunt:capture(first, shigoto, retry, ['_', '_'], 2)).
 
 redrive_all_asks_before_it_does_anything() ->
     discarded([9, 7, 4]),
@@ -136,14 +136,14 @@ redrive_all_asks_before_it_does_anything() ->
     ),
     ?assertEqual(
         #{state => ~"discarded", limit => 101, offset => 0},
-        meck:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
+        stunt:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
     ),
     discarded([5]),
     ?assertMatch(
         [<<"<div class=\"alert alert-blue\">Redrive 1 discarded job? <button ", _/binary>>],
         notices(?M:redrive_all(req(#{}, ~"")))
     ),
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 redrive_all_confirmed_retries_each_job() ->
     discarded([9, 7, 4]),
@@ -165,7 +165,7 @@ redrive_all_is_bounded() ->
     ),
     ?assertEqual(
         #{state => ~"discarded", limit => 3, offset => 0},
-        meck:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
+        stunt:capture(first, shigoto_dashboard, search_jobs, ['_'], 1)
     ),
     ?assertEqual(info(~"Redrove 2 discarded jobs."), notices(?M:redrive_all(confirmed(Asked)))),
     ?assertEqual([[my_pool, 9], [my_pool, 7]], retried()),
@@ -201,7 +201,7 @@ a_batch_behind_many_newer_jobs_is_still_found() ->
     discarded([9, 7, 4]),
     Later = ?M:redrive_all(req(#{}, ~"")),
     [job_is(Id, ~"discarded") || Id <- lists:seq(10, 60)],
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     ?assertMatch(
         [
             <<"<div class=\"alert alert-red\">Nothing was redriven: the discarded jobs are not ",
@@ -214,7 +214,7 @@ a_batch_behind_many_newer_jobs_is_still_found() ->
 redrive_all_stops_at_the_first_failure() ->
     discarded([9, 7, 4]),
     Asked = ?M:redrive_all(req(#{}, ~"")),
-    meck:expect(shigoto, retry, fun
+    stunt:expect(shigoto, retry, fun
         (Pool, 9) -> retry(Pool, 9);
         (_Pool, _Id) -> {error, {pgsql_error, #{code => ~"57014", detail => ~"card=4111"}}}
     end),
@@ -241,7 +241,7 @@ redrive_all_with_nothing_discarded_says_so() ->
         ],
         notices(?M:redrive_all(confirmed(Asked)))
     ),
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 a_confirmation_that_does_not_hold_changes_nothing() ->
     discarded([9, 7, 4]),
@@ -309,17 +309,17 @@ a_confirmation_that_does_not_hold_changes_nothing() ->
         [<<"<div class=\"alert alert-red\">Nothing was redriven", _/binary>>],
         notices(?M:redrive_all(Confirmed))
     ),
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    ?assertEqual(0, length(stunt:history(shigoto))),
     application:unset_env(shigoto_board, confirm_secret),
     {status, 200, _, _} = ?M:redrive_all(Confirmed),
-    ?assertEqual(3, meck:num_calls(shigoto, retry, '_')),
+    ?assertEqual(3, stunt:num_calls(shigoto, retry, '_')),
     true = ets:delete(shigoto_board_confirm),
     discarded([8, 6, 3]),
     ?assertEqual(
         alert(~"Nothing was redriven: that confirmation is no longer valid. Ask again."),
         notices(?M:redrive_all(confirmed(?M:redrive_all(req(#{}, ~"")))))
     ),
-    ?assertEqual(3, meck:num_calls(shigoto, retry, '_')).
+    ?assertEqual(3, stunt:num_calls(shigoto, retry, '_')).
 
 a_confirmation_works_once() ->
     discarded([9, 7, 4]),
@@ -405,7 +405,7 @@ a_confirmation_belongs_to_the_client_the_hook_named() ->
 only_jobs_that_moved_are_counted() ->
     discarded([9, 7, 4]),
     Confirmed = confirmed(?M:redrive_all(req(#{}, ~""))),
-    meck:expect(shigoto, retry, fun
+    stunt:expect(shigoto, retry, fun
         (_Pool, 7) -> ok;
         (Pool, Id) -> retry(Pool, Id)
     end),
@@ -415,7 +415,7 @@ only_jobs_that_moved_are_counted() ->
     ),
     discarded([5]),
     Gone = confirmed(?M:redrive_all(req(#{}, ~""))),
-    meck:expect(shigoto, retry, fun(_Pool, 5) ->
+    stunt:expect(shigoto, retry, fun(_Pool, 5) ->
         true = ets:delete(?JOBS, 5),
         ok
     end),
@@ -434,7 +434,7 @@ a_read_only_request_never_reaches_shigoto() ->
         )
      || {Action, Req} <- [{redrive_all, Confirmed} | actions()]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    ?assertEqual(0, length(stunt:history(shigoto))),
     [
         ?assertMatch(
             {AuthData, {status, 200, _, _}},
@@ -451,7 +451,7 @@ a_read_only_request_never_reaches_shigoto() ->
 
 redrive_bad_job_id_is_rejected() ->
     ?assertEqual({status, 400}, ?M:redrive(req(#{~"id" => ~"nope"}, ~""))),
-    ?assertEqual(0, meck:num_calls(shigoto, retry, ['_', '_'])).
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, ['_', '_'])).
 
 unknown_queue_is_rejected() ->
     [
@@ -475,13 +475,13 @@ unknown_queue_is_rejected() ->
     ],
     ?assertEqual({status, 404}, ?M:pause_queue(same_origin(#{bindings => #{~"queue" => 42}}))),
     ?assertEqual({status, 404}, ?M:pause_queue(same_origin(#{}))),
-    ?assertEqual(0, meck:num_calls(shigoto, pause_queue, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, resume_queue, '_')).
+    ?assertEqual(0, stunt:num_calls(shigoto, pause_queue, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, resume_queue, '_')).
 
 queue_name_is_percent_decoded() ->
-    meck:expect(shigoto_config, queues, 0, [{~"nightly reports/eu", 1}]),
+    stunt:expect(shigoto_config, queues, 0, [{~"nightly reports/eu", 1}]),
     {status, 200, _, _} = ?M:pause_queue(req(#{~"queue" => ~"nightly%20reports%2Feu"}, ~"")),
-    ?assertEqual(~"nightly reports/eu", meck:capture(first, shigoto, pause_queue, ['_'], 1)).
+    ?assertEqual(~"nightly reports/eu", stunt:capture(first, shigoto, pause_queue, ['_'], 1)).
 
 a_control_character_in_a_queue_name_is_refused() ->
     [
@@ -489,7 +489,7 @@ a_control_character_in_a_queue_name_is_refused() ->
      || Name <- [~"default%00", ~"default%0D", ~"%0Adefault", ~"default%7F", ~"de%09fault"],
         Action <- [pause_queue, resume_queue]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 a_control_character_in_the_query_string_is_refused() ->
     [
@@ -497,7 +497,7 @@ a_control_character_in_the_query_string_is_refused() ->
      || Qs <- [~"queue=a%0Db", ~"worker=%0A", ~"state=%00", ~"page=1%7F", ~"other=%1F", ~"%0D=1"],
         Action <- [retry, cancel]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 a_query_string_that_does_not_parse_is_refused() ->
     [
@@ -507,8 +507,8 @@ a_query_string_that_does_not_parse_is_refused() ->
      || Qs <- [~"queue=%ZZ", ~"confirm=%", ~"%4=1"],
         Action <- [retry, cancel, redrive_all]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
-    ?assertEqual(0, meck:num_calls(shigoto_dashboard, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))),
+    ?assertEqual(0, stunt:num_calls(shigoto_dashboard, '_', '_')).
 
 a_page_beyond_the_last_is_refused() ->
     [
@@ -516,12 +516,12 @@ a_page_beyond_the_last_is_refused() ->
      || Qs <- [~"page=401", ~"state=retryable&page=99999999999999999999"],
         Action <- [retry, cancel]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
+    ?assertEqual(0, length(stunt:history(shigoto))),
     ?assertMatch({status, 200, _, _}, ?M:retry(req(#{~"id" => ~"42"}, ~"page=400"))).
 
 fanout_queue_is_accepted() ->
     {status, 200, _, _} = ?M:resume_queue(req(#{~"queue" => ~"broadcast"}, ~"")),
-    ?assertEqual(~"broadcast", meck:capture(first, shigoto, resume_queue, ['_'], 1)).
+    ?assertEqual(~"broadcast", stunt:capture(first, shigoto, resume_queue, ['_'], 1)).
 
 job_id_must_be_a_positive_integer() ->
     [
@@ -545,8 +545,8 @@ job_id_must_be_a_positive_integer() ->
             ~"٧"
         ]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, retry, '_')),
-    ?assertEqual(0, meck:num_calls(shigoto, cancel, '_')).
+    ?assertEqual(0, stunt:num_calls(shigoto, retry, '_')),
+    ?assertEqual(0, stunt:num_calls(shigoto, cancel, '_')).
 
 unverified_request_never_reaches_shigoto() ->
     Bare = #{bindings => #{~"queue" => ~"default", ~"id" => ~"42"}, qs => ~"", headers => #{}},
@@ -554,7 +554,7 @@ unverified_request_never_reaches_shigoto() ->
         ?assertEqual({Action, {status, 403}}, {Action, ?M:Action(Bare)})
      || Action <- [pause_queue, resume_queue, retry, cancel, redrive, redrive_all]
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 a_successful_action_clears_the_notice() ->
     [
@@ -572,8 +572,8 @@ a_refused_statement_is_reported_without_its_text() ->
                 message => ~"new row violates check constraint",
                 detail => ~"Failing row contains (42, card=4111111111111111)."
             }}},
-    meck:expect(shigoto, retry, 2, Refused),
-    meck:expect(shigoto, cancel, 2, Refused),
+    stunt:expect(shigoto, retry, 2, Refused),
+    stunt:expect(shigoto, cancel, 2, Refused),
     ?assertEqual(
         [
             ~"<div class=\"alert alert-red\">Could not retry job 42: the database refused it (SQLSTATE 23514).</div>"
@@ -603,7 +603,7 @@ a_refused_statement_is_reported_without_its_text() ->
         )
     ),
     Again = ?M:redrive_all(req(#{}, ~"")),
-    meck:expect(shigoto_dashboard, search_jobs, 1, Refused),
+    stunt:expect(shigoto_dashboard, search_jobs, 1, Refused),
     Unread = [
         ~"<div class=\"alert alert-red\">Could not read the discarded jobs: the database refused it (SQLSTATE 23514).</div>"
     ],
@@ -628,7 +628,7 @@ an_error_is_reported_by_its_tag_only() ->
     Script = ~"<script>alert(1)</script>",
     [
         begin
-            meck:expect(shigoto, retry, 2, {error, Reason}),
+            stunt:expect(shigoto, retry, 2, {error, Reason}),
             ?assertEqual(
                 {Reason, [
                     <<"<div class=\"alert alert-red\">Could not retry job 42: ", Why/binary,
@@ -651,7 +651,7 @@ an_error_is_reported_by_its_tag_only() ->
             {'<script>alert(1)</script>', ~"Shigoto answered &lt;script&gt;alert(1)&lt;/script&gt;"}
         ]
     ],
-    meck:expect(shigoto, retry, 2, unexpected),
+    stunt:expect(shigoto, retry, 2, unexpected),
     ?assertMatch(
         [<<"<div class=\"alert alert-red\">Could not retry job 42: it failed for ", _/binary>>],
         notices(?M:retry(req(#{~"id" => ~"42"}, ~"")))
@@ -675,8 +675,8 @@ a_raise_is_reported_not_crashed_on() ->
     ],
     [
         begin
-            meck:expect(shigoto, cancel, fun(_Pool, _Id) -> Raise() end),
-            meck:expect(shigoto, pause_queue, fun(_Queue) -> Raise() end),
+            stunt:expect(shigoto, cancel, fun(_Pool, _Id) -> Raise() end),
+            stunt:expect(shigoto, pause_queue, fun(_Queue) -> Raise() end),
             ?assertEqual(
                 [
                     <<"<div class=\"alert alert-red\">Could not cancel job 7: ", Why/binary,
@@ -696,8 +696,8 @@ a_raise_is_reported_not_crashed_on() ->
     ].
 
 a_queue_not_running_here_is_reported() ->
-    meck:expect(shigoto, pause_queue, 1, {error, not_found}),
-    meck:expect(shigoto, resume_queue, 1, {error, not_found}),
+    stunt:expect(shigoto, pause_queue, 1, {error, not_found}),
+    stunt:expect(shigoto, resume_queue, 1, {error, not_found}),
     ?assertEqual(
         [
             ~"<div class=\"alert alert-red\">Could not pause queue mailers: it is not running on this node.</div>"
@@ -712,7 +712,7 @@ a_queue_not_running_here_is_reported() ->
     ).
 
 an_invalid_setting_is_named() ->
-    meck:expect(shigoto_config, pool, fun() ->
+    stunt:expect(shigoto_config, pool, fun() ->
         error({shigoto_config, {invalid, pool, ~"<script>alert(1)</script>"}})
     end),
     [
@@ -732,10 +732,10 @@ an_invalid_setting_is_named() ->
         end
      || {Action, Req} <- actions(), Action =/= pause_queue, Action =/= resume_queue
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 an_invalid_queues_setting_is_named() ->
-    meck:expect(shigoto_config, queues, fun() ->
+    stunt:expect(shigoto_config, queues, fun() ->
         error({shigoto_config, {invalid, queues, not_a_list}})
     end),
     {status, 200, _, Body} = ?M:pause_queue(req(#{~"queue" => ~"default"}, ~"")),
@@ -746,8 +746,8 @@ an_invalid_queues_setting_is_named() ->
         notices({status, 200, #{}, Body})
     ),
     ?assertEqual(nomatch, binary:match(Body, ~"selector #page")),
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')),
-    meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
+    ?assertEqual(0, length(stunt:history(shigoto))),
+    stunt:expect(shigoto_config, queues, 0, [{~"default", 10}]),
     ?assertEqual({status, 404}, ?M:pause_queue(req(#{~"queue" => ~"%zz"}, ~""))).
 
 %% The `redrive_all` here is the confirmed request, the one that acts.
@@ -816,7 +816,7 @@ alert(Text) ->
     [<<"<div class=\"alert alert-red\">", Text/binary, "</div>">>].
 
 retried() ->
-    [Args || {_Pid, {shigoto, retry, Args}, _Result} <- meck:history(shigoto)].
+    [Args || {_Pid, {shigoto, retry, Args}, _Result} <- stunt:history(shigoto)].
 
 %% The request the confirm button of a "Redrive all" answer sends.
 confirmed(Asked) ->

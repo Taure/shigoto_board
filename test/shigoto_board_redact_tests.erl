@@ -469,15 +469,15 @@ an_encrypted_job_is_hidden_without_the_key() ->
     ).
 
 everything_is_hidden_when_shigoto_cannot_say() ->
-    meck:new(shigoto_crypto, [non_strict, no_link]),
-    meck:expect(shigoto_crypto, is_enabled, fun() -> error(undef) end),
+    stunt:new(shigoto_crypto, [non_strict, no_link]),
+    stunt:expect(shigoto_crypto, is_enabled, fun() -> error(undef) end),
     try
         ?assertMatch(
             #{args := ~"[encrypted]", meta := ~"[encrypted]"},
             ?M:job(#{args => ~"{\"x\":1}", meta => ~"{}"})
         )
     after
-        meck:unload(shigoto_crypto)
+        stunt:unload(shigoto_crypto)
     end.
 
 configured_keys_replace_the_defaults() ->

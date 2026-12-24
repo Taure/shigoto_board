@@ -317,17 +317,20 @@ start() ->
     application:set_env(shigoto_board, refresh_ms, 600000),
     #{level := Level} = logger:get_primary_config(),
     ok = logger:set_primary_config(level, critical),
-    meck:new([shigoto, shigoto_config, shigoto_dashboard], [non_strict, no_link]),
-    meck:expect(shigoto_config, pool, 0, test_pool),
-    meck:expect(shigoto_config, queues, 0, [{~"default", 10}]),
-    meck:expect(shigoto_config, fanout_queues, 0, []),
-    meck:expect(shigoto_config, encryption_keys, 0, []),
-    meck:expect(shigoto_config, encryption_key, 0, undefined),
-    meck:expect(shigoto, retry, 2, ok),
-    meck:expect(shigoto, cancel, 2, ok),
-    meck:expect(shigoto, get_job, fun(_Id) -> {ok, planted_job()} end),
-    meck:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [planted_job()]} end),
-    meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, [planted_job()]} end),
+    [
+        ok = stunt:new(Mod, [non_strict, no_link])
+     || Mod <- [shigoto, shigoto_config, shigoto_dashboard]
+    ],
+    stunt:expect(shigoto_config, pool, 0, test_pool),
+    stunt:expect(shigoto_config, queues, 0, [{~"default", 10}]),
+    stunt:expect(shigoto_config, fanout_queues, 0, []),
+    stunt:expect(shigoto_config, encryption_keys, 0, []),
+    stunt:expect(shigoto_config, encryption_key, 0, undefined),
+    stunt:expect(shigoto, retry, 2, ok),
+    stunt:expect(shigoto, cancel, 2, ok),
+    stunt:expect(shigoto, get_job, fun(_Id) -> {ok, planted_job()} end),
+    stunt:expect(shigoto_dashboard, stale_jobs, fun() -> {ok, [planted_job()]} end),
+    stunt:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> {ok, [planted_job()]} end),
     ok = shigoto_board_confirm:new_table(),
     {ok, Poller} = ?POLLER:start_link(),
     true = unlink(Poller),
@@ -336,7 +339,7 @@ start() ->
 stop({Poller, Level}) ->
     ok = gen_server:stop(Poller),
     true = ets:delete(shigoto_board_confirm),
-    meck:unload([shigoto, shigoto_config, shigoto_dashboard]),
+    stunt:unload([shigoto, shigoto_config, shigoto_dashboard]),
     [
         application:unset_env(shigoto_board, Key)
      || Key <- [prefix, refresh_ms, planted_secret_test_job]

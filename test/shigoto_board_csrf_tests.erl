@@ -192,15 +192,15 @@ accepted(Server) ->
         {~"sec-fetch-site", ~"same-origin"},
         {~"content-length", ~"0"}
     ],
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     [
         ?assertEqual({Path, 200}, {Path, ?SERVER:status(post(Server, Path, Headers))})
      || Path <- action_paths()
     ],
-    ?assertEqual(1, meck:num_calls(shigoto, pause_queue, [~"default"])),
-    ?assertEqual(1, meck:num_calls(shigoto, resume_queue, [~"default"])),
-    ?assertEqual(2, meck:num_calls(shigoto, retry, [test_pool, 7])),
-    ?assertEqual(1, meck:num_calls(shigoto, cancel, [test_pool, 7])).
+    ?assertEqual(1, stunt:num_calls(shigoto, pause_queue, [~"default"])),
+    ?assertEqual(1, stunt:num_calls(shigoto, resume_queue, [~"default"])),
+    ?assertEqual(2, stunt:num_calls(shigoto, retry, [test_pool, 7])),
+    ?assertEqual(1, stunt:num_calls(shigoto, cancel, [test_pool, 7])).
 
 refused(Server) ->
     Cookie = {~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>},
@@ -222,14 +222,14 @@ refused(Server) ->
             {~"sec-fetch-site", ~"same-origin"}
         ]
     ],
-    meck:reset(shigoto),
+    stunt:reset(shigoto),
     [
         ?assertEqual(
             {Path, Headers, 403}, {Path, Headers, ?SERVER:status(post(Server, Path, Headers))}
         )
      || Path <- action_paths(), Headers <- Forgeries
     ],
-    ?assertEqual(0, meck:num_calls(shigoto, '_', '_')).
+    ?assertEqual(0, length(stunt:history(shigoto))).
 
 action_paths() ->
     [

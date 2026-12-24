@@ -20,10 +20,12 @@ options_test_() ->
             #{level := Level} = logger:get_primary_config(),
             ok = logger:set_primary_config(level, critical),
             application:set_env(shigoto_board, auth, none),
+            application:set_env(nova, environment, dev),
             Level
         end,
         fun(Level) ->
             [application:unset_env(shigoto_board, Key) || Key <- [auth | ?OPTIONS]],
+            application:unset_env(nova, environment),
             ok = logger:set_primary_config(level, Level)
         end,
         [

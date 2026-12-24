@@ -141,13 +141,13 @@ controller_test_() ->
 
 setup() ->
     application:set_env(shigoto_board, prefix, ~"/shigoto"),
-    meck:new(shigoto_dashboard, [non_strict]),
-    meck:expect(shigoto_dashboard, job_counts, 0, {ok, #{available => 3}}),
-    meck:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default", available => 3}]}),
-    meck:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, stale_jobs, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, batch_stats, 0, {ok, []}),
-    meck:expect(shigoto_dashboard, search_jobs, fun(F) ->
+    stunt:new(shigoto_dashboard, [non_strict]),
+    stunt:expect(shigoto_dashboard, job_counts, 0, {ok, #{available => 3}}),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, {ok, [#{queue => ~"default", available => 3}]}),
+    stunt:expect(shigoto_dashboard, worker_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, stale_jobs, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, batch_stats, 0, {ok, []}),
+    stunt:expect(shigoto_dashboard, search_jobs, fun(F) ->
         {ok, [
             #{
                 id => 1,
@@ -164,7 +164,7 @@ setup() ->
     ok.
 
 cleanup(_) ->
-    meck:unload(shigoto_dashboard),
+    stunt:unload(shigoto_dashboard),
     application:unset_env(shigoto_board, prefix).
 
 index_returns_full_page() ->
@@ -179,7 +179,7 @@ jobs_uses_qs_filters() ->
     %% stream path carries the filters + page
     ?assert(binary:match(Body, ~"/sse/jobs?state=available&amp;page=2") =/= nomatch),
     %% search was called with the parsed filter + correct offset
-    History = meck:history(shigoto_dashboard),
+    History = stunt:history(shigoto_dashboard),
     ?assert(
         lists:any(
             fun
@@ -195,7 +195,7 @@ jobs_uses_qs_filters() ->
 
 a_read_only_request_gets_pages_without_buttons() ->
     ReadOnly = #{auth_data => #{user => ~"vera", shigoto_board_read_only => true}},
-    meck:expect(shigoto_dashboard, search_jobs, 1, {ok, [#{id => 1, state => ~"discarded"}]}),
+    stunt:expect(shigoto_dashboard, search_jobs, 1, {ok, [#{id => 1, state => ~"discarded"}]}),
     [
         begin
             {status, 200, _, Viewer, _} = ?M:Page(ReadOnly#{qs => ~""}),
@@ -237,9 +237,9 @@ a_dashboard_error_is_shown_not_empty_tables() ->
         begin
             Working = iolist_to_binary(?M:page_inner(Page, Filters)),
             ?assertEqual({Page, Read, nomatch}, {Page, Read, binary:match(Working, ~"could not")}),
-            meck:expect(shigoto_dashboard, Read, Arity, Answer),
+            stunt:expect(shigoto_dashboard, Read, Arity, Answer),
             Inner = iolist_to_binary(?M:page_inner(Page, Filters, Role)),
-            meck:expect(shigoto_dashboard, Read, Arity, Read0),
+            stunt:expect(shigoto_dashboard, Read, Arity, Read0),
             ?assertEqual(
                 {Page, Read, Role,
                     <<"<div class=\"alert alert-red\">This page could not be read from Shigoto: ",
@@ -258,7 +258,7 @@ a_dashboard_error_is_shown_not_empty_tables() ->
             {{ok, not_rows}, ~"it failed for a reason the board does not know"}
         ]
     ],
-    meck:expect(shigoto_dashboard, queue_stats, 0, Refused),
+    stunt:expect(shigoto_dashboard, queue_stats, 0, Refused),
     {status, 200, _Headers, Body, _Req} = ?M:queues(#{}),
     ?assertNotEqual(nomatch, binary:match(Body, ~"could not be read from Shigoto")),
     ?assertNotEqual(nomatch, binary:match(Body, ~"data-board-stream")),
@@ -266,7 +266,7 @@ a_dashboard_error_is_shown_not_empty_tables() ->
 
 dlq_queries_discarded_state() ->
     _ = iolist_to_binary(?M:page_inner(dlq, undefined)),
-    History = meck:history(shigoto_dashboard),
+    History = stunt:history(shigoto_dashboard),
     ?assert(
         lists:any(
             fun
@@ -281,8 +281,8 @@ dlq_queries_discarded_state() ->
 
 an_invalid_shigoto_setting_is_named_on_the_page() ->
     Refused = fun() -> error({shigoto_config, {invalid, pool, ~"<script>alert(1)</script>"}}) end,
-    meck:expect(shigoto_dashboard, queue_stats, Refused),
-    meck:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> Refused() end),
+    stunt:expect(shigoto_dashboard, queue_stats, Refused),
+    stunt:expect(shigoto_dashboard, search_jobs, fun(_Filters) -> Refused() end),
     Alert = ~"<div class=\"alert alert-red\">The Shigoto setting pool is invalid.",
     [
         begin
@@ -296,5 +296,5 @@ an_invalid_shigoto_setting_is_named_on_the_page() ->
     ],
     {status, 200, _Headers, Body, _Req} = ?M:queues(#{}),
     ?assertNotEqual(nomatch, binary:match(Body, Alert)),
-    meck:expect(shigoto_dashboard, queue_stats, fun() -> error(badarg) end),
+    stunt:expect(shigoto_dashboard, queue_stats, fun() -> error(badarg) end),
     ?assertError(badarg, ?M:page_inner(queues, undefined)).
