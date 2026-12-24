@@ -9,7 +9,10 @@ both checks pass:
 1. **Same origin.** If the browser sent `Sec-Fetch-Site`, it must be
    `same-origin`. Otherwise the `Origin` header must be present and either
    name the host and port the request was sent to or be listed in the
-   `trusted_origins` application env. A request with neither header is
+   `trusted_origins` application env. The request's host and port are its
+   Host header or, on HTTP/2, its `:authority`; both sides are compared as
+   host and port, so case and a default port written out or left out do not
+   matter. `Origin: null` never matches. A request with neither header is
    refused.
 2. **Token.** The `x-csrf-token` request header must equal the
    `shigoto_board_csrf` cookie, compared in constant time. The cookie is
@@ -76,40 +79,61 @@ known_origin(undefined, _Req) ->
 known_origin(Origin, Req) ->
     case
         lists:member(Origin, shigoto_board:trusted_origins()) orelse
-            targets_this_host(authority(Origin), Req)
+            same_authority(origin(Origin), request_authority(Req))
     of
         true -> ok;
         false -> {error, origin_mismatch}
     end.
 
-targets_this_host({ok, Authority}, Req) ->
-    lists:member(ascii_lowercase(Authority), request_authorities(Req));
-targets_this_host(error, _Req) ->
-    false.
+%% A Host header without a port names the default port of whatever scheme the
+%% client used, which a proxy in front may have changed: it matches an origin
+%% on the default port of the origin's own scheme.
+same_authority({ok, Host, Port, _Default}, {ok, Host, Port}) -> true;
+same_authority({ok, Host, Default, Default}, {ok, Host, undefined}) -> true;
+same_authority(_Origin, _Request) -> false.
 
--spec authority(binary()) -> {ok, binary()} | error.
-authority(<<"http://", Authority/binary>>) when Authority =/= ~"" -> {ok, Authority};
-authority(<<"https://", Authority/binary>>) when Authority =/= ~"" -> {ok, Authority};
-authority(_) -> error.
+%% `null`, and anything that is not a bare `http` or `https` origin, is no
+%% authority and never matches.
+-spec origin(binary()) ->
+    {ok, binary(), inet:port_number(), inet:port_number()} | error.
+origin(<<"http://", Authority/binary>>) -> origin(Authority, 80);
+origin(<<"https://", Authority/binary>>) -> origin(Authority, 443);
+origin(_) -> error.
 
-%% HTTP/2 requests carry no Host header, only the parsed host and port.
--spec request_authorities(cowboy_req:req()) -> [binary()].
-request_authorities(Req) ->
-    case header(~"host", Req) of
-        undefined ->
-            parsed_authorities(maps:get(host, Req, undefined), maps:get(port, Req, undefined));
-        Host ->
-            [ascii_lowercase(Host)]
+origin(Authority, Default) ->
+    case authority(Authority) of
+        {ok, Host, undefined} -> {ok, Host, Default, Default};
+        {ok, Host, Port} -> {ok, Host, Port, Default};
+        error -> error
     end.
 
-parsed_authorities(Host, Port) when is_binary(Host), is_integer(Port) ->
-    WithPort = <<(ascii_lowercase(Host))/binary, ":", (integer_to_binary(Port))/binary>>,
-    case Port =:= 80 orelse Port =:= 443 of
-        true -> [WithPort, ascii_lowercase(Host)];
-        false -> [WithPort]
-    end;
-parsed_authorities(_Host, _Port) ->
-    [].
+%% HTTP/2 requests carry no Host header, only the host and port Cowboy parsed
+%% from `:authority`. Forwarded headers are not read: a client sets them.
+-spec request_authority(cowboy_req:req()) ->
+    {ok, binary(), inet:port_number() | undefined} | error.
+request_authority(Req) ->
+    case header(~"host", Req) of
+        undefined ->
+            case {maps:get(host, Req, undefined), maps:get(port, Req, undefined)} of
+                {Host, Port} when is_binary(Host), Host =/= ~"", is_integer(Port) ->
+                    {ok, ascii_lowercase(Host), Port};
+                _ ->
+                    error
+            end;
+        Host ->
+            authority(Host)
+    end.
+
+%% Host and port of `host[:port]` or `[ipv6][:port]`, the host in lower case
+%% and an IPv6 address kept in brackets, as Cowboy keeps it.
+-spec authority(binary()) -> {ok, binary(), inet:port_number() | undefined} | error.
+authority(Authority) ->
+    try cow_http_hd:parse_host(Authority) of
+        {Host, Port} when Host =/= ~"" -> {ok, ascii_lowercase(Host), Port};
+        _ -> error
+    catch
+        _:_ -> error
+    end.
 
 -spec ascii_lowercase(binary()) -> binary().
 ascii_lowercase(Bin) ->

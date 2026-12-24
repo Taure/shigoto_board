@@ -70,6 +70,7 @@ verify_test_() ->
             [
                 fun trusted_origin_is_accepted/0,
                 fun http2_request_without_host_header/0,
+                fun origin_and_host_compare_as_host_and_port/0,
                 fun hostile_headers_never_crash/0
             ]}.
 
@@ -142,6 +143,58 @@ http2_request_without_host_header() ->
     ?assertEqual({error, origin_mismatch}, ?M:verify(Req(~"https://board.test", 8443))),
     ?assertEqual({error, origin_mismatch}, ?M:verify(Req(~"https://evil.test", 443))),
     ?assertEqual({error, origin_mismatch}, ?M:verify(without_host([{~"origin", ~"x"} | Token]))).
+
+%% Browsers leave a default port out of `Origin`; a Host header or an HTTP/2
+%% authority may name it.
+origin_and_host_compare_as_host_and_port() ->
+    Token = [{~"cookie", <<"shigoto_board_csrf=", ?TOKEN/binary>>}, {~"x-csrf-token", ?TOKEN}],
+    Http1 = fun(Origin, Host) -> req([{~"origin", Origin}, {~"host", Host} | Token]) end,
+    Http2 = fun(Origin, Host, Port) ->
+        (without_host([{~"origin", Origin} | Token]))#{host => Host, port => Port}
+    end,
+    [
+        ?assertEqual({Origin, Host, ok}, {Origin, Host, ?M:verify(Http1(Origin, Host))})
+     || {Origin, Host} <- [
+            {~"http://board.test", ~"board.test:80"},
+            {~"https://board.test", ~"board.test:443"},
+            {~"https://board.test", ~"BOARD.TEST:443"},
+            {~"http://[::1]:8080", ~"[::1]:8080"},
+            {~"http://[2001:db8::1]", ~"[2001:DB8::1]"},
+            {~"https://[2001:db8::1]", ~"[2001:db8::1]:443"}
+        ]
+    ],
+    [
+        ?assertEqual(
+            {Origin, Host, {error, origin_mismatch}}, {Origin, Host, ?M:verify(Http1(Origin, Host))}
+        )
+     || {Origin, Host} <- [
+            {~"http://board.test", ~"board.test:443"},
+            {~"https://board.test", ~"board.test:80"},
+            {~"http://board.test:8080", ~"board.test"},
+            {~"http://[::1]:8080", ~"[::1]:8081"},
+            {~"http://[::1]", ~"[::2]"},
+            {~"http://board.test/", ~"board.test"},
+            {~"http://user@board.test", ~"board.test"},
+            {~"null", ~"board.test"}
+        ]
+    ],
+    ?assertEqual(ok, ?M:verify(Http2(~"https://[::1]:8443", ~"[::1]", 8443))),
+    ?assertEqual(ok, ?M:verify(Http2(~"https://board.test", ~"Board.Test", 443))),
+    ?assertEqual(
+        {error, origin_mismatch}, ?M:verify(Http2(~"http://board.test", ~"board.test", 443))
+    ),
+    ?assertEqual({error, origin_mismatch}, ?M:verify(Http2(~"null", ~"board.test", 443))),
+    ?assertEqual({error, origin_mismatch}, ?M:verify(Http2(~"null", undefined, undefined))),
+    ?assertEqual(
+        {error, origin_mismatch},
+        ?M:verify(
+            (without_host([{~"origin", ~"https://board.test"} | Token]))#{
+                headers := #{
+                    ~"x-forwarded-host" => ~"board.test", ~"origin" => ~"https://board.test"
+                }
+            }
+        )
+    ).
 
 hostile_headers_never_crash() ->
     [
