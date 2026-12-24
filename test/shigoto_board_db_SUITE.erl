@@ -52,6 +52,7 @@ listens on port 5562, or on `SHIGOTO_BOARD_TEST_DB_PORT`.
 -define(SHIGOTO_ENV, [
     pool,
     queues,
+    workers,
     poll_interval,
     rescue_interval,
     cron,
@@ -130,6 +131,7 @@ shigoto_env(plain) ->
     [
         {pool, ?POOL},
         {queues, [{?QUEUE, 2}]},
+        {workers, [?WORKER]},
         {poll_interval, 50},
         {rescue_interval, 600000},
         {cron, [{~"yearly_tidy", ~"0 0 1 1 *", ?WORKER, #{~"do" => ~"ok"}}]}
