@@ -127,7 +127,7 @@ Dependencies
 - The Datastar SDK is pinned to v0.1.0, its first release. A host that also
   depends on `datastar` gets that version, whose builders raise on an option
   or argument they do not take.
-- The board needs Shigoto A.B.C or later.
+- The board needs Shigoto 3.0.6 or later.
 
 Logs
 

@@ -20,7 +20,7 @@ commit:
 ]}.
 ```
 
-The board needs Shigoto A.B.C or later. See [CHANGELOG.md](CHANGELOG.md) for
+The board needs Shigoto 3.0.6 or later. See [CHANGELOG.md](CHANGELOG.md) for
 what changes for a host when upgrading.
 
 ## Configuration
